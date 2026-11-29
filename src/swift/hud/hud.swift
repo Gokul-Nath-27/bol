@@ -110,7 +110,13 @@ struct HUDView: View {
 
 struct BarFrameKey: PreferenceKey {
 	static var defaultValue: CGRect = .zero
-	static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+	/// Siblings that don't report a frame (the Spacer above the bar) come through as `defaultValue`; letting them
+	/// overwrite the bar's frame left `barRect` at .zero, so the panel never stopped ignoring the mouse and drops
+	/// on the bar fell through to the window behind it.
+	static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+		let next = nextValue()
+		if next != .zero { value = next }
+	}
 }
 
 private struct Bar: View {
