@@ -110,7 +110,13 @@ struct HUDView: View {
 
 struct BarFrameKey: PreferenceKey {
 	static var defaultValue: CGRect = .zero
-	static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+	/// Siblings that don't report a frame (the Spacer above the bar) come through as `defaultValue`; letting them
+	/// overwrite the bar's frame left `barRect` at .zero, so the panel never stopped ignoring the mouse and drops
+	/// on the bar fell through to the window behind it.
+	static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+		let next = nextValue()
+		if next != .zero { value = next }
+	}
 }
 
 private struct Bar: View {
@@ -140,11 +146,16 @@ private struct Bar: View {
 		}
 		.overlay(alignment: .bottom) { DismissProgress(model: model) }
 		.overlay { DropOverlay(model: model) }
-		.onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
-			FileDrop.load(providers: providers) { urls in
+		.onDrop(of: [.fileURL, .image], isTargeted: $model.isDropTargeted) { providers in
+			Log.info(message: "drop: performDrop with \(providers.count) item(s)")
+			FileDrop.load(board: NSPasteboard(name: .drag), providers: providers) { urls in
+				Log.info(message: "drop: loaded \(urls.map(\.path))")
 				if !urls.isEmpty { model.onDrop(urls) }
 			}
 			return true
+		}
+		.onChange(of: model.isDropTargeted) { isTargeted in
+			Log.info(message: "drop: \(isTargeted ? "dragging entered" : "dragging exited") the bar")
 		}
 		.background(GeometryReader { g in Color.clear.preference(key: BarFrameKey.self, value: g.frame(in: .global)) })
 		.animation(isReducingMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: model.phase)
@@ -683,8 +694,61 @@ private struct DropOverlay: View {
 	}
 }
 
-/// Reads file URLs out of a drop.
+/// Reads files out of a drop: file URLs (Finder, the Desktop), files promised by the drag source (the
+/// screenshot thumbnail, Photos, Mail…) and plain image data (images dragged out of a browser).
 enum FileDrop {
+	/// Promised and image drops are written here, as Claude reads attachments by path.
+	static var dropFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Bol Drops") }
+
+	private static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
+
+	/// Whether a drag carries something the bar can attach. Checks types only: no data is read mid-drag.
+	static func canTake(board: NSPasteboard) -> Bool {
+		guard let types = board.types else { return false }
+		let promised = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+		return types.contains(.fileURL) || types.contains { promised.contains($0) || imageTypes.contains($0) }
+	}
+
+	static func load(board: NSPasteboard, providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
+		let files =
+			board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+		if !files.isEmpty { return completion(files) }
+		let promises = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+		if !promises.isEmpty { return receive(promises: promises, completion: completion) }
+		if let image = NSImage(pasteboard: board), let url = save(image: image) { return completion([url]) }
+		load(providers: providers, completion: completion)
+	}
+
+	private static func receive(promises: [NSFilePromiseReceiver], completion: @escaping ([URL]) -> Void) {
+		let folder = dropFolder
+		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		var urls: [URL] = []
+		let group = DispatchGroup()
+		let queue = OperationQueue()
+		for promise in promises {
+			for _ in promise.fileNames { group.enter() }
+			promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
+				if let error {
+					Log.info(message: "drop: promised file failed: \(error.localizedDescription)")
+				} else {
+					DispatchQueue.main.async { urls.append(url) }
+				}
+				group.leave()
+			}
+		}
+		group.notify(queue: .main) { completion(urls) }
+	}
+
+	private static func save(image: NSImage) -> URL? {
+		guard let tiff = image.tiffRepresentation,
+			let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+		else { return nil }
+		let folder = dropFolder
+		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		let url = folder.appendingPathComponent("Dropped image \(Int(Date().timeIntervalSince1970)).png")
+		return (try? png.write(to: url)) != nil ? url : nil
+	}
+
 	static func load(providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
 		var urls: [URL] = []
 		let group = DispatchGroup()
@@ -1172,13 +1236,20 @@ final class HUD {
 		let board = NSPasteboard(name: .drag)
 		switch event.type {
 		case .leftMouseDragged:
+			// Follow the drag at its own pace, not just the 20 Hz timer, so the bar is ready when it's dropped.
+			if isWatchingDrag { trackPointer() }
 			guard !isWatchingDrag, board.changeCount != dragChangeCount else { return }
 			dragChangeCount = board.changeCount
-			let hasFiles =
-				board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-			guard hasFiles else { return }
+			guard FileDrop.canTake(board: board) else {
+				Log.info(message: "drop: drag without files (types \(board.types?.map(\.rawValue) ?? []))")
+				return
+			}
 			isWatchingDrag = true
 			model.isDragActive = true
+			Log.info(
+				message:
+					"drop: file drag started (types \(board.types?.map(\.rawValue) ?? [])), bar \(barRect), panel \(panel.frame), visible \(panel.isVisible)"
+			)
 			if !model.isVisible || !panel.isVisible || (model.phase.isSelfDismissing && model.phase != .replied) {
 				set(phase: .dropZone, status: "Bol", text: "", context: "")
 			} else {
@@ -1188,6 +1259,10 @@ final class HUD {
 			dragChangeCount = board.changeCount
 			guard isWatchingDrag else { return }
 			isWatchingDrag = false
+			Log.info(
+				message:
+					"drop: drag ended at \(NSEvent.mouseLocation), mouse events \(panel.ignoresMouseEvents ? "off" : "on")"
+			)
 			// Give a drop on the bar a moment to land before deciding it went elsewhere.
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.endDrag() }
 		default:
@@ -1228,7 +1303,15 @@ final class HUD {
 		// SwiftUI global rect (top-left origin) → screen coordinates (bottom-left origin).
 		let r = NSRect(x: f.minX + barRect.minX, y: f.maxY - barRect.maxY, width: barRect.width, height: barRect.height)
 		let inside = r.insetBy(dx: -2, dy: -2).contains(p)
-		if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+		if panel.ignoresMouseEvents == inside {
+			panel.ignoresMouseEvents = !inside
+			if isWatchingDrag {
+				Log.info(
+					message:
+						"drop: pointer \(inside ? "over" : "off") the bar (\(r)), mouse events \(inside ? "on" : "off")"
+				)
+			}
+		}
 		if model.isHovering != inside { model.isHovering = inside }
 	}
 
