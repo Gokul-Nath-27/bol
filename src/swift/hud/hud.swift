@@ -68,6 +68,8 @@ final class HUDModel: ObservableObject {
 	var onClose: () -> Void = {}
 	/// Files dropped on the bar.
 	var onDrop: ([URL]) -> Void = { _ in }
+	/// A file taken off the bar (its chip's ×) before the request goes out.
+	var onRemoveAttachment: (URL) -> Void = { _ in }
 }
 
 // MARK: - Brand
@@ -146,14 +148,7 @@ private struct Bar: View {
 		}
 		.overlay(alignment: .bottom) { DismissProgress(model: model) }
 		.overlay { DropOverlay(model: model) }
-		.onDrop(of: [.fileURL, .image], isTargeted: $model.isDropTargeted) { providers in
-			Log.info(message: "drop: performDrop with \(providers.count) item(s)")
-			FileDrop.load(board: NSPasteboard(name: .drag), providers: providers) { urls in
-				Log.info(message: "drop: loaded \(urls.map(\.path))")
-				if !urls.isEmpty { model.onDrop(urls) }
-			}
-			return true
-		}
+		// Drops are taken by the panel's `DropTargetView` (AppKit), not SwiftUI's onDrop: see there.
 		.onChange(of: model.isDropTargeted) { isTargeted in
 			Log.info(message: "drop: \(isTargeted ? "dragging entered" : "dragging exited") the bar")
 		}
@@ -397,11 +392,14 @@ private struct BarContent: View {
 			StatusRow(model: model)
 			main
 			if !model.attachments.isEmpty, isShowingAttachments {
-				AttachmentChips(urls: model.attachments)
+				AttachmentChips(urls: model.attachments, onRemove: isRemovable ? model.onRemoveAttachment : nil)
 					.transition(.opacity.combined(with: .move(edge: .bottom)))
 			}
 		}
 	}
+
+	/// Files can be taken off until the request goes out (after that they're shown with it).
+	private var isRemovable: Bool { [.listening, .followUp].contains(model.phase) }
 
 	private var isShowingAttachments: Bool {
 		[.listening, .followUp, .transcribing, .thinking, .looking].contains(model.phase)
@@ -412,7 +410,9 @@ private struct BarContent: View {
 		case .listening:
 			if model.text.isEmpty {
 				Text(
-					model.attachments.isEmpty ? "Go ahead, I'm listening" : "Say what to do with it, or press ↩ to send"
+					model.attachments.isEmpty
+						? "Go ahead, I'm listening"
+						: "Say what to do with \(model.attachments.count == 1 ? "it" : "them"), or press ↩ to send"
 				)
 				.font(.system(size: 15)).foregroundStyle(.white.opacity(0.38))
 			} else {
@@ -637,29 +637,132 @@ private struct ReplyHeightKey: PreferenceKey {
 	static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// Files dropped on the bar, waiting to go out with the next request.
+/// Files dropped on the bar, waiting to go out with the next request: every one of them, wrapping onto more
+/// lines as needed, each with a × to take it off again.
 private struct AttachmentChips: View {
 	let urls: [URL]
+	/// nil once the request has gone out.
+	let onRemove: ((URL) -> Void)?
 	var body: some View {
-		HStack(spacing: 6) {
-			ForEach(Array(urls.prefix(3).enumerated()), id: \.offset) { _, url in
-				HStack(spacing: 4) {
-					Image(systemName: url.hasDirectoryPath ? "folder.fill" : "paperclip")
-						.font(.system(size: 9.5, weight: .semibold))
-					Text(url.lastPathComponent).font(.system(size: 11.5, weight: .medium))
-						.lineLimit(1).truncationMode(.middle)
-				}
-				.foregroundStyle(.white.opacity(0.75))
-				.padding(.horizontal, 7).padding(.vertical, 3)
-				.background(Capsule().fill(Color.white.opacity(0.09)))
-				.overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
-				.frame(maxWidth: 220, alignment: .leading)
-				.fixedSize(horizontal: false, vertical: true)
-			}
-			if urls.count > 3 {
-				Text("+\(urls.count - 3) more").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
+		ChipFlow(spacing: 6) {
+			ForEach(urls, id: \.self) { url in
+				AttachmentChip(url: url, onRemove: onRemove.map { remove in { remove(url) } })
 			}
 		}
+		.animation(.easeOut(duration: 0.15), value: urls)
+	}
+}
+
+private struct AttachmentChip: View {
+	let url: URL
+	let onRemove: (() -> Void)?
+	@State private var thumbnail: NSImage?
+	@State private var isPointerOverRemove = false
+
+	var body: some View {
+		HStack(spacing: 4) {
+			if let thumbnail {
+				Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+					.frame(width: 18, height: 13)
+					.clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+			} else {
+				Image(systemName: url.hasDirectoryPath ? "folder.fill" : "paperclip")
+					.font(.system(size: 9.5, weight: .semibold))
+			}
+			Text(url.lastPathComponent).font(.system(size: 11.5, weight: .medium))
+				.lineLimit(1).truncationMode(.middle)
+			if let onRemove {
+				Button(action: onRemove) {
+					Image(systemName: "xmark")
+						.font(.system(size: 7.5, weight: .bold))
+						.foregroundStyle(.white.opacity(isPointerOverRemove ? 0.95 : 0.55))
+						.frame(width: 14, height: 14)
+						.background(Circle().fill(Color.white.opacity(isPointerOverRemove ? 0.2 : 0)))
+						.contentShape(Circle())
+				}
+				.buttonStyle(.plain)
+				.onHover { isPointerOverRemove = $0 }
+				.help("Remove")
+			}
+		}
+		.foregroundStyle(.white.opacity(0.75))
+		.padding(.leading, 7).padding(.trailing, onRemove == nil ? 7 : 3).padding(.vertical, 3)
+		.background(Capsule().fill(Color.white.opacity(0.09)))
+		.overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+		.frame(maxWidth: 200, alignment: .leading)
+		.fixedSize(horizontal: false, vertical: true)
+		.onAppear { thumbnail = Thumbnails.image(url: url) }
+	}
+}
+
+/// Small previews of image attachments (screenshots), made once per file.
+enum Thumbnails {
+	private static var cache: [URL: NSImage] = [:]
+
+	static func image(url: URL) -> NSImage? {
+		if let cached = cache[url] { return cached }
+		guard !url.hasDirectoryPath, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+			let cg = CGImageSourceCreateThumbnailAtIndex(
+				source, 0,
+				[
+					kCGImageSourceCreateThumbnailFromImageAlways: true,
+					kCGImageSourceThumbnailMaxPixelSize: 72,
+					kCGImageSourceCreateThumbnailWithTransform: true,
+				] as CFDictionary)
+		else { return nil }
+		let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+		cache[url] = image
+		return image
+	}
+}
+
+/// Lays chips out left to right, starting a new line when the next one doesn't fit.
+struct ChipFlow: Layout {
+	var spacing: CGFloat = 6
+
+	func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+		let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+		let rows = Self.rows(widths: sizes.map(\.width), maxWidth: proposal.width ?? .infinity, spacing: spacing)
+		var width: CGFloat = 0
+		var height: CGFloat = 0
+		for row in rows {
+			let rowWidth = row.reduce(CGFloat(0)) { $0 + sizes[$1].width } + spacing * CGFloat(row.count - 1)
+			let rowHeight = row.reduce(CGFloat(0)) { max($0, sizes[$1].height) }
+			width = max(width, rowWidth)
+			height += rowHeight
+		}
+		return CGSize(width: width, height: height + spacing * CGFloat(max(rows.count - 1, 0)))
+	}
+
+	func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+		let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+		var y = bounds.minY
+		for row in Self.rows(widths: sizes.map(\.width), maxWidth: bounds.width, spacing: spacing) {
+			var x = bounds.minX
+			for i in row {
+				subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[i]))
+				x += sizes[i].width + spacing
+			}
+			y += row.reduce(CGFloat(0)) { max($0, sizes[$1].height) } + spacing
+		}
+	}
+
+	/// Indexes of the items on each line. An item wider than the line gets a line of its own.
+	static func rows(widths: [CGFloat], maxWidth: CGFloat, spacing: CGFloat) -> [[Int]] {
+		var rows: [[Int]] = []
+		var current: [Int] = []
+		var used: CGFloat = 0
+		for (i, w) in widths.enumerated() {
+			if !current.isEmpty, used + spacing + w > maxWidth {
+				rows.append(current)
+				current = []
+				used = 0
+			}
+			used += (current.isEmpty ? 0 : spacing) + w
+			current.append(i)
+		}
+		if !current.isEmpty { rows.append(current) }
+		return rows
 	}
 }
 
@@ -745,8 +848,20 @@ enum FileDrop {
 		else { return nil }
 		let folder = dropFolder
 		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		let url = folder.appendingPathComponent("Dropped image \(Int(Date().timeIntervalSince1970)).png")
+		let url = uniqueURL(in: folder, name: "Dropped image \(Int(Date().timeIntervalSince1970))", ext: "png")
 		return (try? png.write(to: url)) != nil ? url : nil
+	}
+
+	/// A path that isn't taken yet, so two images dropped within the same second don't overwrite each other
+	/// (and collapse into one attachment): "name.ext", then "name 2.ext", "name 3.ext"…
+	static func uniqueURL(in folder: URL, name: String, ext: String) -> URL {
+		var url = folder.appendingPathComponent(name).appendingPathExtension(ext)
+		var n = 2
+		while FileManager.default.fileExists(atPath: url.path) {
+			url = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(ext)
+			n += 1
+		}
+		return url
 	}
 
 	static func load(providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
@@ -960,6 +1075,54 @@ private struct DismissProgress: View {
 	}
 }
 
+/// The panel's content view: takes files dropped on the bar, in AppKit. SwiftUI's onDrop on the bar stopped
+/// delivering drops once the bar had grown to show an attachment (the drag entered, then nothing on release),
+/// so a second screenshot never attached. Only drops over the bar itself are accepted.
+final class DropTargetView: NSView {
+	/// Whether a point (SwiftUI global coordinates: top-left origin) is over the bar.
+	var isOverBar: (CGPoint) -> Bool = { _ in false }
+	var onTargetedChange: (Bool) -> Void = { _ in }
+	var onDrop: ([URL]) -> Void = { _ in }
+
+	override init(frame: NSRect) {
+		super.init(frame: frame)
+		let promised = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+		registerForDraggedTypes([.fileURL, .png, .tiff] + promised)
+	}
+
+	required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+	override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }
+
+	override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }
+
+	override func draggingExited(_ sender: NSDraggingInfo?) { onTargetedChange(false) }
+
+	override func draggingEnded(_ sender: NSDraggingInfo) { onTargetedChange(false) }
+
+	override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { isOver(sender: sender) }
+
+	override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+		Log.info(message: "drop: performDrop with \(sender.numberOfValidItemsForDrop) item(s)")
+		FileDrop.load(board: sender.draggingPasteboard, providers: []) { [weak self] urls in
+			Log.info(message: "drop: loaded \(urls.map(\.path))")
+			if !urls.isEmpty { self?.onDrop(urls) }
+		}
+		return true
+	}
+
+	private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
+		let isTargeted = isOver(sender: sender) && FileDrop.canTake(board: sender.draggingPasteboard)
+		onTargetedChange(isTargeted)
+		return isTargeted ? .copy : []
+	}
+
+	private func isOver(sender: NSDraggingInfo) -> Bool {
+		let p = convert(sender.draggingLocation, from: nil)
+		return isOverBar(CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y))
+	}
+}
+
 // MARK: - Panel controller
 
 /// Floating, non-activating voice bar at the bottom of the screen you're on.
@@ -1002,9 +1165,18 @@ final class HUD {
 		let host = NSHostingView(
 			rootView: HUDView(model: model, bottomInset: Self.shadowRoom)
 				.onPreferenceChange(BarFrameKey.self) { [weak self] r in self?.barRect = r })
-		host.frame = NSRect(origin: .zero, size: Self.canvas)
+		let dropTarget = DropTargetView(frame: NSRect(origin: .zero, size: Self.canvas))
+		dropTarget.autoresizingMask = [.width, .height]
+		host.frame = dropTarget.bounds
 		host.autoresizingMask = [.width, .height]
-		panel.contentView = host
+		dropTarget.addSubview(host)
+		dropTarget.isOverBar = { [weak self] p in self?.barRect.insetBy(dx: -2, dy: -2).contains(p) ?? false }
+		dropTarget.onTargetedChange = { [weak self] isTargeted in
+			guard let self, self.model.isDropTargeted != isTargeted else { return }
+			self.model.isDropTargeted = isTargeted
+		}
+		dropTarget.onDrop = { [weak self] urls in self?.model.onDrop(urls) }
+		panel.contentView = dropTarget
 		startDragMonitor()
 	}
 

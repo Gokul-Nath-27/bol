@@ -95,7 +95,9 @@ enum HUDPreview {
 					m.phase = .listening
 					m.status = "Listening"
 					m.attachments = [
-						URL(fileURLWithPath: "/Users/me/Desktop/CleanShot 2026-11-18 at 6.50.03 PM@2x.png")
+						URL(fileURLWithPath: "/Users/me/Desktop/CleanShot 2026-11-18 at 6.50.03 PM@2x.png"),
+						URL(fileURLWithPath: "/Users/me/Desktop/Screenshot 2026-11-18 at 6.51.12 PM.png"),
+						URL(fileURLWithPath: "/Users/me/Documents/Quarterly report.pdf"),
 					]
 				}
 			),

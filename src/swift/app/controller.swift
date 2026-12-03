@@ -160,6 +160,7 @@ final class Controller {
 		hud.model.onVisibilityChange = { [weak self] _ in self?.updateEscKey() }
 		hud.model.onClose = { [weak self] in self?.closeFromHUD() }
 		hud.model.onDrop = { [weak self] urls in self?.attach(files: urls) }
+		hud.model.onRemoveAttachment = { [weak self] url in self?.detach(file: url) }
 		// The voice bar would cover what's under it, and invite clicks on itself.
 		computer.onCapturing = { [weak self] isCapturing in self?.hud.setHiddenFromCapture(isHidden: isCapturing) }
 		computer.onSendingKeys = { isSending in HotKey.setAllSuspended(isSuspended: isSending) }
@@ -273,10 +274,12 @@ final class Controller {
 
 	/// Files dropped on the voice bar: they go out with what you say next, so Bol starts listening (or
 	/// keeps listening) for what to do with them. Claude runs on this Mac, so it reads them by path.
+	/// Each drop adds to the files already waiting (a second screenshot joins the first), until they're sent.
 	func attach(files urls: [URL]) {
-		let new = urls.filter { !pendingFiles.contains($0) }
+		let all = Self.adding(files: urls, to: pendingFiles)
+		let new = Array(all.dropFirst(pendingFiles.count))
 		guard !new.isEmpty else { return }
-		pendingFiles += new
+		pendingFiles = all
 		hud.model.attachments = pendingFiles
 		hud.model.isDragActive = false
 		Log.info(message: "attached: \(new.map(\.path).joined(separator: ", "))")
@@ -290,6 +293,22 @@ final class Controller {
 			stopSpeaking()
 			beginListening(mode: .manual)
 		}
+	}
+
+	/// `existing`, then each of `files` not already among them, in order.
+	static func adding(files: [URL], to existing: [URL]) -> [URL] {
+		var all = existing
+		for file in files where !all.contains(file) { all.append(file) }
+		return all
+	}
+
+	/// A file taken off the bar (its chip's ×): it won't go out with the request.
+	func detach(file url: URL) {
+		guard pendingFiles.contains(url) else { return }
+		pendingFiles.removeAll { $0 == url }
+		hud.model.attachments = pendingFiles
+		Log.info(message: "detached: \(url.path)")
+		if case .listening = state { listening?.lastChangeAt = Date() }
 	}
 
 	/// Sends what you said to the thread, with any dropped files. Unless you asked Bol to stay with you, it
