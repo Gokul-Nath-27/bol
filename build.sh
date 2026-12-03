@@ -20,7 +20,8 @@ ARCHS=("$(uname -m)")
 [[ "${BOL_UNIVERSAL:-0}" == 1 ]] && ARCHS=(arm64 x86_64)
 
 echo "→ Compiling brain (single executable: ${ARCHS[*]})"
-bun check src/typescript/index.ts
+# `bun check` is newer than some installed Buns: fall back to the TypeScript compiler, which checks the same.
+if bun check --help >/dev/null 2>&1; then bun check src/typescript/index.ts; else ./node_modules/.bin/tsc --noEmit -p .; fi
 rm -rf "$BRAIN"; mkdir -p "$BRAIN"
 SLICES=()
 for ARCH in "${ARCHS[@]}"; do
@@ -86,6 +87,8 @@ PLIST
 # macOS ties privacy grants (mic, Accessibility, Screen Recording…) to the bundle id and signature. Local builds
 # sign with a stable self-signed identity so grants survive rebuilds: BOL_LOCAL_IDENTITY (default "Bol Local
 # Signing", or the older "Jarvis Local Signing"), else ad-hoc. Nested executables are signed first, then the app.
+# Without one, every rebuild is signed ad-hoc and macOS drops Accessibility / Screen Recording for the new build.
+# A self-signed code-signing certificate named "Bol Local Signing" in the login keychain is enough (README).
 if [[ -n "${BOL_SIGN_IDENTITY:-}" ]]; then
   echo "→ Signing with $BOL_SIGN_IDENTITY (hardened runtime)"
   SIGN=(--force --sign "$BOL_SIGN_IDENTITY" --options runtime --timestamp)

@@ -13,6 +13,8 @@ export const THREADS_DIR = join(BOL_DIR, 'threads')
 export const TASKS_FILE = join(BOL_DIR, 'tasks.jsonl')
 /** Where Bol's Claude Code runs unless Settings picks another folder: its sessions get their own project, apart from yours. */
 export const WORKSPACE_DIR = join(BOL_DIR, 'workspace')
+/** The Claude accounts Bol can use and which one is limited until when (see accounts.ts). No secrets. */
+export const ACCOUNTS_FILE = join(BOL_DIR, 'claude-accounts.json')
 export const CLAUDE_PROJECTS_DIR = join(homedir(), '.claude', 'projects')
 /** A conversation idle this long is left behind: the next request starts a new one (it can still be continued from Threads). */
 export const IDLE_CONVERSATION_MS = 24 * 60 * 60 * 1000

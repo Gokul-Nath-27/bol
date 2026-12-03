@@ -451,6 +451,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.submenu = modelMenu
 		menu.addItem(model)
 
+		// Which Claude account Bol is on, when it can switch between several.
+		if let claude = ClaudeAccounts.load(), claude.accounts.count > 1 {
+			let account = NSMenuItem(title: "Claude Account: \(claude.active)", action: nil, keyEquivalent: "")
+			account.image = symbolImage(name: "person.2")
+			let accountMenu = NSMenu()
+			for entry in claude.accounts {
+				let row = item(title: claude.title(account: entry), action: nil)
+				row.state = entry.name == claude.active ? .on : .off
+				row.isEnabled = false
+				row.toolTip = entry.configDir
+				accountMenu.addItem(row)
+			}
+			account.submenu = accountMenu
+			account.toolTip =
+				"Bol moves to another account when this one hits its usage limit, and back once it resets."
+			menu.addItem(account)
+		}
+
 		menu.addItem(.separator())
 		if config.dictation.isEnabled {
 			let pasteLast = item(
