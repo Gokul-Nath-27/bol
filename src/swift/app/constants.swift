@@ -29,6 +29,8 @@ enum Constants {
 	/// Where Claude Code keeps session transcripts, one folder per working directory.
 	static let claudeProjectsDirectory = URL(fileURLWithPath: NSHomeDirectory())
 		.appendingPathComponent(".claude/projects")
+	/// The Claude accounts the brain switches between when one hits a usage limit (written by the brain).
+	static let claudeAccountsFile = bolDirectory.appendingPathComponent("claude-accounts.json")
 
 	// MARK: Threads
 

@@ -27,12 +27,16 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
 - **Tasks:** long jobs run in the background; Bol comes back when they're done.
 - **Dictation:** hold fn in any app, speak, let go to paste. Optional.
 - **Threads and memory:** every conversation and step, kept in `~/.bol`.
+- **Two Claude accounts:** when one hits its 5-hour or weekly limit, Bol carries on with the next, same
+  conversation, and goes back once the limit resets. List them in `~/.bol/claude-accounts.json`
+  (`{"primary": "work", "accounts": [{"name": "work", "configDir": "~/.claude"}, {"name": "personal",
+  "configDir": "~/.claude-account2"}]}`) and sign each one in with `CLAUDE_CONFIG_DIR=<dir> claude`, then `/login`.
 
 ## Develop
 
 ```sh
 ./build.sh --install --run   # build, copy to /Applications, launch
-./test.sh                    # type check, formatting, Swift tests
+./test.sh                    # type check, formatting, TypeScript and Swift tests
 ```
 
 Needs Bun and the Swift command-line tools. For permissions that survive rebuilds, create a code-signing
@@ -42,6 +46,7 @@ certificate named "Bol Local Signing" in Keychain Access (or set `BOL_LOCAL_IDEN
 src/swift/        the menu-bar app (app, audio, speech-to-text, text-to-speech, hud, dictation, threads, settings…)
 src/typescript/   the brain: Claude Agent SDK, compiled to one executable
 tests/swift/      Swift Testing suites
+tests/typescript/ bun test suites for the brain
 website/          agentbol.com and the update feed (latest.json), a Cloudflare Worker
 assets/           app icon, entitlements, DMG window design
 ```
