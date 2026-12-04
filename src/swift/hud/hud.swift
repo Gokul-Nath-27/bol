@@ -411,7 +411,7 @@ private struct BarContent: View {
 			if model.text.isEmpty {
 				Text(
 					model.attachments.isEmpty
-						? "Go ahead, I'm listening"
+						? "Go ahead, I'm listening, or paste with ⌘V"
 						: "Say what to do with \(model.attachments.count == 1 ? "it" : "them"), or press ↩ to send"
 				)
 				.font(.system(size: 15)).foregroundStyle(.white.opacity(0.38))
@@ -842,13 +842,13 @@ enum FileDrop {
 		group.notify(queue: .main) { completion(urls) }
 	}
 
-	private static func save(image: NSImage) -> URL? {
+	static func save(image: NSImage, name: String = "Dropped image") -> URL? {
 		guard let tiff = image.tiffRepresentation,
 			let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
 		else { return nil }
 		let folder = dropFolder
 		try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		let url = uniqueURL(in: folder, name: "Dropped image \(Int(Date().timeIntervalSince1970))", ext: "png")
+		let url = uniqueURL(in: folder, name: "\(name) \(Int(Date().timeIntervalSince1970))", ext: "png")
 		return (try? png.write(to: url)) != nil ? url : nil
 	}
 

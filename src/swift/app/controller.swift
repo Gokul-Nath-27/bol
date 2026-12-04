@@ -45,8 +45,8 @@ final class Controller {
 		let session: SpeechToTextSession
 		let startedAt = Date()
 		var lastChangeAt = Date()
-		var segments: [String] = []
-		var interim = ""
+		/// What's been said (and pasted with ⌘V) so far.
+		var text = ListeningText()
 		/// Batch transcribers give no live text, so speech is detected from the mic level.
 		var hasHeardSpeech = false
 		var isFinishing = false
@@ -60,18 +60,10 @@ final class Controller {
 			self.session = session
 		}
 
-		var rawText: String {
-			(segments + [interim]).joined(separator: " ")
-				.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-				.trimmingCharacters(in: .whitespacesAndNewlines)
-		}
+		var rawText: String { text.raw }
 
 		/// The utterance, or "" if it has no actual words.
-		var commandText: String {
-			let raw = rawText
-			let words = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
-			return words.isEmpty ? "" : raw
-		}
+		var commandText: String { text.command }
 	}
 
 	/// One reply being spoken. Callbacks from an older one are ignored by identity.
@@ -100,6 +92,7 @@ final class Controller {
 			if state != oldValue { Log.info(message: "state: \(oldValue) -> \(state)") }
 			updateEscKey()
 			updateEnterKeys()
+			updatePasteKey()
 			updateMic()
 			updateDucking()
 			onStateChange?()
@@ -141,6 +134,8 @@ final class Controller {
 	private var escKey: HotKey?
 	/// Return and keypad Enter, captured only while Bol listens: they send what you said.
 	private var enterKeys: [HotKey] = []
+	/// ⌘V, captured only while Bol listens: pastes text into the request, or files and images as attachments.
+	private var pasteKey: HotKey?
 
 	// Audio fan-out, guarded by audioQueue: a short ring buffer (audio from before speech-to-text
 	// connects) and the session currently receiving audio.
@@ -498,6 +493,50 @@ final class Controller {
 		}
 	}
 
+	/// ⌘V is only captured while Bol listens for a request (not while dictating into another app, which
+	/// pastes on its own), so copy and paste work normally everywhere else.
+	private func updatePasteKey() {
+		let isWanted: Bool
+		switch state {
+		case .listening(.dictation): isWanted = false
+		case .listening: isWanted = true
+		case .starting, .idle, .thinking, .speaking: isWanted = false
+		}
+		if isWanted, pasteKey == nil {
+			pasteKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey) { [weak self] in self?.pastePressed() }
+		} else if !isWanted {
+			pasteKey = nil
+		}
+	}
+
+	/// ⌘V while listening: clipboard text joins the request (Return sends it), copied files and images are
+	/// attached as if dropped on the bar.
+	private func pastePressed() {
+		guard case .listening(let mode) = state, mode.isForBol, let current = listening, !current.isFinishing
+		else { return }
+		let board = NSPasteboard.general
+		switch BarPaste.content(board: board) {
+		case .files(let urls):
+			Log.info(message: "paste: \(urls.count) file(s)")
+			attach(files: urls)
+		case .image:
+			guard let url = BarPaste.saveImage(board: board) else {
+				Log.info(message: "paste: couldn't read the clipboard image")
+				NSSound.beep()
+				return
+			}
+			Log.info(message: "paste: image -> \(url.path)")
+			attach(files: [url])
+		case .text(let text):
+			guard current.text.append(pasted: text) else { return }
+			Log.info(message: "paste: \(text.count) characters")
+			current.lastChangeAt = Date()
+			hud.transcript(text: current.rawText)
+		case .nothing:
+			NSSound.beep()
+		}
+	}
+
 	/// Enter while listening sends what was said; with nothing said, it just closes the bar.
 	private func enterPressed() {
 		guard case .listening = state, let current = listening, !current.isFinishing else { return }
@@ -602,10 +641,10 @@ final class Controller {
 		session.onTranscript = { [weak self, weak current] transcript in
 			guard let self, let current, current === self.listening else { return }
 			if transcript.isFinal {
-				current.segments.append(transcript.text)
-				current.interim = ""
+				current.text.append(final: transcript.text)
+				current.text.interim = ""
 			} else {
-				current.interim = transcript.text
+				current.text.interim = transcript.text
 			}
 			current.lastChangeAt = Date()
 			let shown = current.rawText
@@ -666,7 +705,7 @@ final class Controller {
 			current.lastChangeAt = Date()
 			if !current.hasHeardSpeech {
 				current.hasHeardSpeech = true
-				hud.transcript(text: "…")
+				hud.transcript(text: current.rawText.isEmpty ? "…" : current.rawText + " …")
 			}
 		}
 		let silenceSeconds = Date().timeIntervalSince(current.lastChangeAt)
