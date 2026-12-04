@@ -73,6 +73,9 @@ enum Constants {
 	static let manualNoSpeechTimeout = 20.0
 	/// Longest single utterance before it is sent anyway, if Enter never comes.
 	static let maxUtteranceSeconds = 600.0
+	/// Speech heard while you type in the voice bar waits until you've stopped typing for this long, then
+	/// joins the end of the text (so words never land in the middle of what you're typing).
+	static let typingPauseSeconds = 1.2
 	/// A dictation shows its bar and lowers other apps only once the key is held this long.
 	static let dictationRevealSeconds = 0.2
 	/// Batch transcribers have no live text, so this mic level counts as speech.
