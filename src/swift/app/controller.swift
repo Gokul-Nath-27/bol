@@ -45,8 +45,12 @@ final class Controller {
 		let session: SpeechToTextSession
 		let startedAt = Date()
 		var lastChangeAt = Date()
-		/// What's been said (and pasted with ⌘V) so far.
+		/// What's been said, pasted and typed so far.
 		var text = ListeningText()
+		/// Last edit in the voice bar's text field.
+		var lastTypedAt = Date.distantPast
+		/// Speech that became final while you were typing: it joins the end once you pause.
+		var heldSpeech: [String] = []
 		/// Batch transcribers give no live text, so speech is detected from the mic level.
 		var hasHeardSpeech = false
 		var isFinishing = false
@@ -90,6 +94,7 @@ final class Controller {
 	private(set) var state = State.starting {
 		didSet {
 			if state != oldValue { Log.info(message: "state: \(oldValue) -> \(state)") }
+			if !isListeningForBol { hud.endInput() }
 			updateEscKey()
 			updateEnterKeys()
 			updatePasteKey()
@@ -156,6 +161,16 @@ final class Controller {
 		hud.model.onClose = { [weak self] in self?.closeFromHUD() }
 		hud.model.onDrop = { [weak self] urls in self?.attach(files: urls) }
 		hud.model.onRemoveAttachment = { [weak self] url in self?.detach(file: url) }
+		hud.model.onEdit = { [weak self] text in self?.inputEdited(text: text) }
+		hud.model.onSubmit = { [weak self] in self?.enterPressed() }
+		hud.model.onCancel = { [weak self] in self?.escapePressed() }
+		hud.model.onPaste = { [weak self] in self?.pasteFromClipboard(isIntoField: true) ?? true }
+		// While the bar has the keyboard its text field handles Return, Esc and ⌘V, so the hotkeys step aside.
+		hud.onKeyChange = { [weak self] _ in
+			self?.updateEscKey()
+			self?.updateEnterKeys()
+			self?.updatePasteKey()
+		}
 		// The voice bar would cover what's under it, and invite clicks on itself.
 		computer.onCapturing = { [weak self] isCapturing in self?.hud.setHiddenFromCapture(isHidden: isCapturing) }
 		computer.onSendingKeys = { isSending in HotKey.setAllSuspended(isSuspended: isSending) }
@@ -206,7 +221,7 @@ final class Controller {
 			abortListening()  // talk to Bol instead
 			beginListening(mode: .manual)
 		case .listening:
-			break  // already listening; Enter sends, Esc cancels
+			hud.focusInput()  // already listening: type into the bar (a follow-up doesn't take the keyboard by itself)
 		case .speaking, .starting, .idle, .thinking:
 			stopSpeaking()
 			beginListening(mode: .manual)
@@ -465,7 +480,8 @@ final class Controller {
 	private func updateEscKey() {
 		let isWanted: Bool
 		switch state {
-		case .speaking, .thinking, .listening: isWanted = true
+		case .listening(.dictation), .speaking, .thinking: isWanted = true
+		case .listening: isWanted = !hud.isTakingKeys  // the text field takes Esc itself
 		case .starting, .idle: isWanted = hud.model.isVisible
 		}
 		if isWanted, escKey == nil {
@@ -481,7 +497,7 @@ final class Controller {
 		let isWanted: Bool
 		switch state {
 		case .listening(.dictation): isWanted = false  // Enter belongs to the app you're dictating into
-		case .listening: isWanted = true
+		case .listening: isWanted = !hud.isTakingKeys  // the text field: Return sends, Shift-Return is a new line
 		case .starting, .idle, .thinking, .speaking: isWanted = false
 		}
 		if isWanted, enterKeys.isEmpty {
@@ -499,21 +515,24 @@ final class Controller {
 		let isWanted: Bool
 		switch state {
 		case .listening(.dictation): isWanted = false
-		case .listening: isWanted = true
+		case .listening: isWanted = !hud.isTakingKeys  // the text field pastes at its cursor (see `pasteFromClipboard`)
 		case .starting, .idle, .thinking, .speaking: isWanted = false
 		}
 		if isWanted, pasteKey == nil {
-			pasteKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey) { [weak self] in self?.pastePressed() }
+			pasteKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey) { [weak self] in
+				_ = self?.pasteFromClipboard(isIntoField: false)
+			}
 		} else if !isWanted {
 			pasteKey = nil
 		}
 	}
 
-	/// ⌘V while listening: clipboard text joins the request (Return sends it), copied files and images are
-	/// attached as if dropped on the bar.
-	private func pastePressed() {
+	/// ⌘V while listening: copied files and images are attached as if dropped on the bar; text joins the request
+	/// (Return sends it). In the text field (`isIntoField`) the field pastes text itself, at its cursor: this
+	/// returns false for it to do that, and true once the clipboard has been dealt with here.
+	private func pasteFromClipboard(isIntoField: Bool) -> Bool {
 		guard case .listening(let mode) = state, mode.isForBol, let current = listening, !current.isFinishing
-		else { return }
+		else { return true }
 		let board = NSPasteboard.general
 		switch BarPaste.content(board: board) {
 		case .files(let urls):
@@ -523,17 +542,67 @@ final class Controller {
 			guard let url = BarPaste.saveImage(board: board) else {
 				Log.info(message: "paste: couldn't read the clipboard image")
 				NSSound.beep()
-				return
+				return true
 			}
 			Log.info(message: "paste: image -> \(url.path)")
 			attach(files: [url])
 		case .text(let text):
-			guard current.text.append(pasted: text) else { return }
-			Log.info(message: "paste: \(text.count) characters")
+			Log.info(message: "paste: \(text.count) characters\(isIntoField ? " into the text field" : "")")
+			if isIntoField { return false }  // the field's own paste follows, and reports the edit
+			guard current.text.append(pasted: text) else { return true }
 			current.lastChangeAt = Date()
-			hud.transcript(text: current.rawText)
+			show(listening: current)
 		case .nothing:
 			NSSound.beep()
+		}
+		return true
+	}
+
+	/// Listening for a request to Bol (not dictating into another app).
+	private var isListeningForBol: Bool {
+		if case .listening(let mode) = state { return mode.isForBol }
+		return false
+	}
+
+	/// You edited the text in the voice bar (typed, deleted, pasted, undid): that's the request now. It counts as
+	/// activity, so the bar doesn't time out while you type; speech heard meanwhile waits for a pause.
+	private func inputEdited(text: String) {
+		guard isListeningForBol, let current = listening, !current.isFinishing, text != current.text.committed
+		else { return }
+		current.text.replace(edited: text)
+		current.lastChangeAt = Date()
+		current.lastTypedAt = Date()
+		show(listening: current)
+	}
+
+	/// You typed in the bar a moment ago (or are composing with an input method): speech waits.
+	private func isTyping(_ current: Listening) -> Bool {
+		guard current.mode.isForBol, !current.isFinishing else { return false }
+		return Date().timeIntervalSince(current.lastTypedAt) < Constants.typingPauseSeconds || hud.isComposingInput
+	}
+
+	/// Speech held back while you typed joins the end of the text.
+	private func releaseHeldSpeech(_ current: Listening) {
+		guard !current.heldSpeech.isEmpty else { return }
+		for text in current.heldSpeech { current.text.append(final: text) }
+		current.heldSpeech = []
+		show(listening: current)
+	}
+
+	/// Puts what's been heard (and typed) on the bar. A request to Bol shows in the text field, with speech still
+	/// being recognized under it; a dictation shows it all as one line.
+	private func show(listening current: Listening, isHearing: Bool = false) {
+		guard current.isRevealed else { return }
+		// Batch transcribers show no words until the end: "…" says they're hearing you.
+		let isHearing = isHearing || (current.hasHeardSpeech && !current.session.isStreamingInterim)
+		if current.mode.isForBol {
+			let pending = (current.heldSpeech + [current.text.interim])
+				.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+				.filter { !$0.isEmpty }
+				.joined(separator: " ")
+			hud.input(text: current.text.committed, interim: pending.isEmpty && isHearing ? "…" : pending)
+		} else if !current.rawText.isEmpty || isHearing {
+			hud.transcript(text: current.rawText.isEmpty ? "…" : current.rawText + (isHearing ? " …" : ""))
 		}
 	}
 
@@ -624,16 +693,22 @@ final class Controller {
 		state = .listening(mode)  // opens the mic
 
 		switch mode {
-		case .followUp: hud.followUp(previousReply: lastReply, seconds: config.followUpSeconds)
+		case .followUp:
+			hud.followUp(previousReply: lastReply, seconds: config.followUpSeconds)
+			// A follow-up starts on its own, maybe while you're typing elsewhere: it doesn't take the keyboard
+			// until you click the field or press ⌘J.
+			hud.beginInput(isFocused: false)
 		case .manual:
 			hud.listening()
+			// After the state change above, so the bar opens first; the frontmost app is noted before it takes keys.
+			hud.beginInput(isFocused: true)
 		case .dictation(let app):
 			DispatchQueue.main.asyncAfter(deadline: .now() + Constants.dictationRevealSeconds) {
 				[weak self, weak current] in
 				guard let self, let current, current === self.listening, !current.isFinishing else { return }
 				current.isRevealed = true
 				self.hud.dictating(app: app, isLocked: false)
-				if !current.rawText.isEmpty { self.hud.transcript(text: current.rawText) }
+				self.show(listening: current)
 				self.updateDucking()
 			}
 		}
@@ -641,14 +716,17 @@ final class Controller {
 		session.onTranscript = { [weak self, weak current] transcript in
 			guard let self, let current, current === self.listening else { return }
 			if transcript.isFinal {
-				current.text.append(final: transcript.text)
 				current.text.interim = ""
+				if self.isTyping(current) {
+					current.heldSpeech.append(transcript.text)
+				} else {
+					current.text.append(final: transcript.text)
+				}
 			} else {
 				current.text.interim = transcript.text
 			}
 			current.lastChangeAt = Date()
-			let shown = current.rawText
-			if !shown.isEmpty, current.isRevealed { self.hud.transcript(text: shown) }
+			self.show(listening: current)
 		}
 		session.onError = { [weak self, weak current] problem in
 			guard let self, let current, current === self.listening else { return }
@@ -705,9 +783,10 @@ final class Controller {
 			current.lastChangeAt = Date()
 			if !current.hasHeardSpeech {
 				current.hasHeardSpeech = true
-				hud.transcript(text: current.rawText.isEmpty ? "…" : current.rawText + " …")
+				show(listening: current, isHearing: true)
 			}
 		}
+		if !current.heldSpeech.isEmpty, !isTyping(current) { releaseHeldSpeech(current) }
 		let silenceSeconds = Date().timeIntervalSince(current.lastChangeAt)
 		let hasCommand = !current.commandText.isEmpty || current.hasHeardSpeech
 		let noSpeechTimeout: Double
@@ -734,6 +813,7 @@ final class Controller {
 
 	private func finishListening() {
 		guard let current = listening, !current.isFinishing else { return }
+		releaseHeldSpeech(current)
 		current.isFinishing = true
 		current.tick?.invalidate()
 		current.tick = nil

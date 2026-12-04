@@ -61,6 +61,14 @@ final class HUDModel: ObservableObject {
 	@Published var isDragActive = false
 	/// The drag is over the bar.
 	@Published var isDropTargeted = false
+	/// The bar is open for a request (⌘J or a follow-up): `text` is shown in a field you can type into.
+	@Published var isEditable = false
+	/// Speech still being recognized (or heard while you type), shown under the text field until it joins the text.
+	@Published var interim = ""
+	/// The cursor should go into the text field (once it's on screen).
+	@Published var isFocusPending = false
+	/// The text field, while it's on screen (to tell whether you're mid-composition in an input method).
+	weak var inputView: NSTextView?
 
 	/// Pulled every animation frame (not published, to avoid SwiftUI churn).
 	var inputLevel: () -> Float = { 0 }
@@ -70,6 +78,15 @@ final class HUDModel: ObservableObject {
 	var onDrop: ([URL]) -> Void = { _ in }
 	/// A file taken off the bar (its chip's ×) before the request goes out.
 	var onRemoveAttachment: (URL) -> Void = { _ in }
+	/// The text field was edited (typing, deleting, pasting text, undo): its whole text.
+	var onEdit: (String) -> Void = { _ in }
+	/// Return in the text field.
+	var onSubmit: () -> Void = {}
+	/// Esc in the text field.
+	var onCancel: () -> Void = {}
+	/// ⌘V in the text field: true if the clipboard was taken as attachments (files, an image) or was empty;
+	/// false lets the field paste it as text at the cursor.
+	var onPaste: () -> Bool = { false }
 }
 
 // MARK: - Brand
@@ -407,6 +424,15 @@ private struct BarContent: View {
 
 	@ViewBuilder private var main: some View {
 		switch model.phase {
+		case .listening where model.isEditable:
+			BarInput(model: model, placeholder: listeningPlaceholder)
+		case .followUp where model.isEditable:
+			if model.text.isEmpty, !model.context.isEmpty {
+				Text(model.context)
+					.font(.system(size: 14)).foregroundStyle(.white.opacity(0.55))
+					.lineLimit(3).fixedSize(horizontal: false, vertical: true)
+			}
+			BarInput(model: model, placeholder: "Keep talking, or click here to type a follow-up")
 		case .listening:
 			if model.text.isEmpty {
 				Text(
@@ -469,6 +495,14 @@ private struct BarContent: View {
 		case .dropZone:
 			Text(model.isDropTargeted ? "Let go to hand it to Bol" : "Drop files here to give them to Bol")
 				.font(.system(size: 15)).foregroundStyle(.white.opacity(model.isDropTargeted ? 0.95 : 0.6))
+		}
+	}
+
+	private var listeningPlaceholder: String {
+		switch model.attachments.count {
+		case 0: return "Talk, type, or paste with ⌘V"
+		case 1: return "Say or type what to do with it, or press ↩ to send"
+		default: return "Say or type what to do with them, or press ↩ to send"
 		}
 	}
 
@@ -1129,7 +1163,11 @@ final class DropTargetView: NSView {
 /// The panel is a large transparent canvas; only the bar itself takes mouse events.
 final class HUD {
 	let model = HUDModel()
-	private let panel: NSPanel
+	private let panel: BarPanel
+	/// The app in front when the bar took the keyboard: it gets it back when the bar lets go.
+	private var previousApp: NSRunningApplication?
+	/// The bar took or gave up the keyboard (the controller's Return / Esc / ⌘V hotkeys step aside while it has it).
+	var onKeyChange: (Bool) -> Void = { _ in }
 	private var hideWork: DispatchWorkItem?
 	private var orderOutWork: DispatchWorkItem?
 	private var tracker: Timer?
@@ -1149,7 +1187,7 @@ final class HUD {
 	private static let canvas = NSSize(width: Bar.maxWidth + 2 * shadowRoom, height: 520 + shadowRoom)
 
 	init() {
-		panel = NSPanel(
+		panel = BarPanel(
 			contentRect: NSRect(origin: .zero, size: Self.canvas),
 			styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
 		panel.isFloatingPanel = true
@@ -1177,7 +1215,71 @@ final class HUD {
 		}
 		dropTarget.onDrop = { [weak self] urls in self?.model.onDrop(urls) }
 		panel.contentView = dropTarget
+		panel.onCancel = { [weak self] in self?.model.onCancel() }
+		for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+			NotificationCenter.default.addObserver(forName: name, object: panel, queue: nil) { [weak self] _ in
+				guard let self else { return }
+				self.onKeyChange(self.panel.isKeyWindow)
+			}
+		}
 		startDragMonitor()
+	}
+
+	// MARK: Typing into the bar
+
+	/// The bar has the keyboard: what you type goes into its text field.
+	var isTakingKeys: Bool { panel.isKeyWindow }
+
+	/// You're mid-way through an input method's composition (marked text) in the text field.
+	var isComposingInput: Bool { model.inputView?.hasMarkedText() ?? false }
+
+	/// The bar is open for a request: show the text field, and let the bar take the keyboard (now, if `isFocused`;
+	/// otherwise when you click the field or press ⌘J again).
+	func beginInput(isFocused: Bool) {
+		model.isEditable = true
+		panel.acceptsKeys = true
+		if isFocused { focusInput() }
+	}
+
+	/// Puts the cursor in the text field. The panel doesn't activate Bol: the app you were in stays the
+	/// frontmost app (what screen context and computer control see), it just stops receiving keys.
+	func focusInput() {
+		guard model.isEditable else { return }
+		if !panel.isKeyWindow {
+			let front = NSWorkspace.shared.frontmostApplication
+			previousApp = front == NSRunningApplication.current ? nil : front
+			Log.info(message: "input: the bar takes the keyboard; \(front?.localizedName ?? "nothing") stays in front")
+		}
+		if !panel.isVisible { present() }
+		panel.makeKey()
+		model.isFocusPending = true
+	}
+
+	/// The request went out or was cancelled: no more typing, and the keyboard goes back to the app you were in.
+	func endInput() {
+		guard model.isEditable || panel.acceptsKeys else { return }
+		model.isEditable = false
+		model.isFocusPending = false
+		model.interim = ""
+		panel.acceptsKeys = false
+		if panel.isKeyWindow {
+			panel.makeFirstResponder(nil)
+			// Ordering the key panel out hands the keyboard back to the active app's window; it comes straight back
+			// (no longer able to take keys) to show what happens next.
+			let wasVisible = panel.isVisible
+			panel.orderOut(nil)
+			if wasVisible { panel.orderFrontRegardless() }
+			Log.info(message: "input: the bar gave the keyboard back")
+		}
+		if NSApp.isActive, let app = previousApp, !app.isTerminated { app.activate() }
+		previousApp = nil
+	}
+
+	/// What you've said and typed (the field), and speech still being recognized (under it).
+	func input(text: String, interim: String) {
+		transcript(text: text)
+		model.interim = interim
+		if !interim.isEmpty { model.deadline = nil }
 	}
 
 	deinit {
@@ -1313,6 +1415,7 @@ final class HUD {
 		model.status = status
 		model.text = text
 		model.context = context
+		model.interim = ""
 		present()
 	}
 
