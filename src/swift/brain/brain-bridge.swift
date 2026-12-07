@@ -42,7 +42,8 @@ final class BrainBridge {
 		case running, done, failed, stopped
 	}
 
-	/// The settings the brain reads at startup; changing any of them restarts it.
+	/// The settings the brain reads at startup; changing any of them restarts it, except the model, which is
+	/// switched in place (see `update(config:)`).
 	private struct LaunchSettings: Equatable {
 		let workingDirectory: String
 		let claudeModel: ClaudeModel
@@ -56,6 +57,11 @@ final class BrainBridge {
 			claudeEffort = config.claudeEffort
 			isChromeEnabled = config.isChromeEnabled
 			screenAccess = config.screenAccess
+		}
+
+		static func == (a: LaunchSettings, b: LaunchSettings) -> Bool {
+			a.workingDirectory == b.workingDirectory && a.claudeEffort == b.claudeEffort
+				&& a.isChromeEnabled == b.isChromeEnabled && a.screenAccess == b.screenAccess
 		}
 
 		func environment(claude: URL) -> [String: String] {
@@ -151,7 +157,13 @@ final class BrainBridge {
 	/// Returns whether it restarted.
 	func update(config: Config) -> Bool {
 		let newSettings = LaunchSettings(config: config)
-		guard newSettings != settings else { return false }
+		let isNewModel = newSettings.claudeModel != settings.claudeModel
+		guard newSettings != settings else {
+			settings = newSettings
+			// Only the model changed: the running thread and its tasks switch from their next turn.
+			if isNewModel && process != nil { send(command: .setModel(model: newSettings.claudeModel.rawValue)) }
+			return false
+		}
 		settings = newSettings
 		guard process != nil else { return false }
 		Log.info(message: "brain: settings changed, restarting")
@@ -205,9 +217,10 @@ final class BrainBridge {
 		case continueSession(sessionId: String)
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
 		case mcpStatus
+		case setModel(model: String)
 
 		private enum Key: String, CodingKey {
-			case type, text, job, seq, id, isError, images, sessionId, name
+			case type, text, job, seq, id, isError, images, sessionId, name, model
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -239,6 +252,9 @@ final class BrainBridge {
 				try container.encode(sessionId, forKey: .sessionId)
 			case .mcpStatus:
 				try container.encode("mcpStatus", forKey: .type)
+			case .setModel(let model):
+				try container.encode("setModel", forKey: .type)
+				try container.encode(model, forKey: .model)
 			case .controlResult(let id, let text, let isError, let images):
 				try container.encode("controlResult", forKey: .type)
 				try container.encode(id, forKey: .id)

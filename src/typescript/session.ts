@@ -624,6 +624,14 @@ class Conversation {
 		return { ...custom.servers, bol: this.bolTools }
 	}
 
+	/** Settings picked another model: the session uses it from its next turn, no restart. */
+	async applyModel({ model }: { model: string }) {
+		if (this.query == null || this.isClosed) return
+		await this.query
+			.setModel(model)
+			.catch((e) => log({ msg: `model switch failed${this.job == null ? '' : ` job=${this.job}`}: ${e}` }))
+	}
+
 	/** mcp.json changed: swap the servers in the running session, no restart. */
 	async applyMcpServers({ custom }: { custom: CustomServers }) {
 		if (this.query == null || this.isClosed) return
@@ -1007,6 +1015,14 @@ export async function reloadCustomServers() {
 		msg: `mcp.json: ${Object.keys(custom.servers).length} server(s)${custom.problems.length > 0 ? `, ${custom.problems.length} problem(s)` : ''}`,
 	})
 	await Promise.all(liveConversations().map((c) => c.applyMcpServers({ custom })))
+}
+
+/** Settings picked another model: live sessions switch from their next turn, and new ones start on it. */
+export async function setModel({ model }: { model: string }) {
+	process.env.BOL_MODEL = model
+	const live = liveConversations()
+	await Promise.all(live.map((c) => c.applyModel({ model })))
+	log({ msg: `model: ${model} (${live.length} live session(s) switched)` })
 }
 
 /** Settings asked how the MCP servers are doing. */

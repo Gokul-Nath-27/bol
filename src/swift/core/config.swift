@@ -51,10 +51,12 @@ struct AcceptedTerms: Codable, Equatable {
 	}
 }
 
-/// The frontier models Bol offers. A stored choice that isn't one of them (older builds offered
-/// Sonnet, Haiku and "Claude Code's default") becomes Opus.
+/// The models Bol offers. A stored choice that isn't one of them (older builds offered "Claude Code's default")
+/// becomes Opus. Switching applies from the next turn, for the thread and its tasks, without a restart.
 enum ClaudeModel: String, Codable, CaseIterable {
 	case opus = "claude-opus-5-5"
+	case sonnet = "claude-sonnet-5-5"
+	case haiku = "claude-haiku-5-5"
 	case fable = "claude-fable-5-2"
 
 	init(from decoder: Decoder) throws {
@@ -64,6 +66,8 @@ enum ClaudeModel: String, Codable, CaseIterable {
 	var title: String {
 		switch self {
 		case .opus: return "Claude Opus 5.5"
+		case .sonnet: return "Claude Sonnet 5.5"
+		case .haiku: return "Claude Haiku 5.5"
 		case .fable: return "Claude Fable 5.2"
 		}
 	}
@@ -71,6 +75,8 @@ enum ClaudeModel: String, Codable, CaseIterable {
 	var subtitle: String {
 		switch self {
 		case .opus: return "Recommended: frontier capability at voice speed"
+		case .sonnet: return "Fast and capable, lighter on usage limits"
+		case .haiku: return "Fastest replies, for simple requests"
 		case .fable: return "Most capable, slower replies"
 		}
 	}
