@@ -158,6 +158,7 @@ final class Controller {
 		applyDucking(config: config)
 		// Esc is captured while the bar is up, so a second Esc can close a reply.
 		hud.model.onVisibilityChange = { [weak self] _ in self?.updateEscKey() }
+		brain.onKeychainPrompt = { [weak self] showing in self?.hud.setSystemPrompt(isShowing: showing) }
 		hud.model.onClose = { [weak self] in self?.closeFromHUD() }
 		hud.model.onDrop = { [weak self] urls in self?.attach(files: urls) }
 		hud.model.onRemoveAttachment = { [weak self] url in self?.detach(file: url) }

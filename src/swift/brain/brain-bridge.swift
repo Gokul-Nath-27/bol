@@ -208,7 +208,20 @@ final class BrainBridge {
 	/// The menu picked a Claude account (a manual pick that stays until the next pick or its limit).
 	func setAccount(name: String) { send(command: .setAccount(name: name)) }
 	/// Tells the brain which provider tasks may use and the DeepSeek key (read from the Keychain; never logged).
-	func sendProvider() { send(command: .setProvider(mode: providerMode.rawValue, key: DeepSeekKey.load())) }
+	func sendProvider() {
+		let mode = providerMode.rawValue
+		// Reading the key can raise the system's Keychain prompt: the voice bar steps aside so the prompt gets the keyboard.
+		onKeychainPrompt?(true)
+		DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+			let key = DeepSeekKey.load()
+			DispatchQueue.main.async {
+				self?.onKeychainPrompt?(false)
+				self?.send(command: .setProvider(mode: mode, key: key))
+			}
+		}
+	}
+	/// Called with true while a Keychain read may be showing a prompt, and false once it's answered.
+	var onKeychainPrompt: ((Bool) -> Void)?
 	func controlResult(id: String, result: ControlResult) {
 		send(command: .controlResult(id: id, text: result.text, isError: result.isError, images: result.imagePaths))
 	}
