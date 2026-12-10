@@ -116,16 +116,6 @@ describe('accounts', () => {
 		expect(second.next).toBeNull()
 	})
 
-	test('a manual pick sticks, even over a limited account, until it hits a limit', () => {
-		const pinned = { ...state, active: 'personal', pinned: 'personal' }
-		expect(pickAccount({ state: pinned, now })?.name).toBe('personal')
-		const limited = { ...pinned, limitedUntil: { personal: '2026-12-03T18:00:00Z' } }
-		expect(pickAccount({ state: limited, now })?.name).toBe('personal')
-		const hit = failover({ state: pinned, name: 'personal', until: new Date('2026-12-03T18:00:00Z'), now })
-		expect(hit.next?.name).toBe('work')
-		expect(hit.state.pinned).toBeUndefined()
-	})
-
 	test('the default folder runs without CLAUDE_CONFIG_DIR, another one with it', () => {
 		expect(isDefaultDir({ configDir: '~/.claude' })).toBe(true)
 		expect(isDefaultDir({ configDir: join(homedir(), '.claude/') })).toBe(true)

@@ -11,14 +11,7 @@ import { log } from './protocol'
 export type TaskStatus = 'running' | 'done' | 'failed' | 'stopped'
 
 /** One line of ~/.bol/tasks.jsonl: which session a task is, and which thread started it. */
-export type TaskRecord = {
-	taskId: string
-	name: string
-	sessionId: string
-	threadId: string | null
-	at: string
-	provider?: 'claude' | 'deepseek'
-}
+export type TaskRecord = { taskId: string; name: string; sessionId: string; threadId: string | null; at: string }
 
 const TaskRecordSchema = z.object({
 	taskId: z.string(),
@@ -26,7 +19,6 @@ const TaskRecordSchema = z.object({
 	sessionId: z.string(),
 	threadId: z.string().nullable(),
 	at: z.string(),
-	provider: z.enum(['claude', 'deepseek']).optional(),
 })
 
 export async function recordTask(record: TaskRecord) {
@@ -59,12 +51,7 @@ export async function loadTaskRecords(): Promise<TaskRecord[]> {
 
 /** What the thread's own tools do; session.ts implements them. Each returns the text the model sees. */
 export type ThreadHandlers = {
-	start: (args: {
-		name: string
-		brief: string
-		provider: 'claude' | 'deepseek'
-		userChose: boolean
-	}) => Promise<string>
+	start: (args: { name: string; brief: string }) => Promise<string>
 	message: (args: { name: string; text: string }) => Promise<string>
 	list: () => Promise<string>
 	stop: (args: { name: string }) => Promise<string>
@@ -94,19 +81,8 @@ export function makeThreadTools({ handlers }: { handlers: ThreadHandlers }) {
 					.describe(
 						"Self-contained instructions: the goal, the user's words, every detail, path and preference it needs",
 					),
-				provider: z
-					.enum(['claude', 'deepseek'])
-					.default('claude')
-					.describe(
-						'claude (default) or deepseek. DeepSeek is cheaper but has NO connectors (no Slack, Jira, Gmail, Drive, Calendar, Standup, Meetings, Figma): only for self-contained code, file, research or page-engine work.',
-					),
-				user_chose: z
-					.boolean()
-					.default(false)
-					.describe('true only when the user themselves said which provider to use for this task'),
 			},
-			async ({ name, brief, provider, user_chose }) =>
-				asText(await handlers.start({ name, brief, provider, userChose: user_chose })),
+			async ({ name, brief }) => asText(await handlers.start({ name, brief })),
 		),
 		tool(
 			'message_task',
@@ -136,9 +112,6 @@ export const THREAD_TASK_PROMPT = `
 # Tasks
 You are the user's one long-running conversation, and you stay free for them. For anything that takes more than a few seconds or several steps (research, writing, coding, file work, operating apps or the browser), call start_task with a short unique name and a self-contained brief: the task can't see this conversation, so include the user's words, every detail, path and preference it needs. Then reply in one short sentence ("On it, I'll tell you when it's done."). Answer quick questions and one-step actions yourself.
 When the user refers to a task, running or finished ("tell the icon task to…", "make it blue instead"), use message_task rather than starting a new one; list_tasks shows them, stop_task stops one. Task results reach the user directly and come back to you as notes: don't repeat them unless asked.
-
-# Which provider a task runs on
-start_task has a provider: claude (default) or deepseek. DeepSeek is much cheaper but its tasks have NO claude.ai connectors: never for anything touching Slack, Jira, Gmail, Drive, Calendar, Standup, Meetings or Figma, nor for quality-critical work. Use it only for connector-free, self-contained work (code, file work, research, page-engine runs), and only when the user's provider setting allows: start_task enforces it and tells you what to do (for example to ask the user). If the user says "run this on DeepSeek" or "use Claude for this", do exactly that and pass user_chose true. When unsure, use claude. DeepSeek tasks show "(DeepSeek)" after their name.
 
 # Skills and sign-ins
 The user's Claude Code skills are available through the Skill tool. When they name one ("use my release skill", "run the morning brief") or a request fits one, use it, or start a task whose brief says to use that skill.

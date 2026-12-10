@@ -28,8 +28,6 @@ struct Config: Codable, Equatable {
 	var screenAccess = ScreenAccess.auto
 	var claudeModel = ClaudeModel.opus
 	var claudeEffort = ClaudeEffort.medium
-	/// Which provider background tasks may run on (the voice thread always stays on Claude). See `ProviderMode`.
-	var providerMode = ProviderMode.claude
 	/// nil = Bol's own workspace (~/.bol/workspace), which keeps its sessions apart from yours.
 	var workingDirectory: String? = nil
 	/// Download new versions in the background and install them when Bol is idle (Settings → General).
@@ -214,23 +212,5 @@ extension Config {
 			}
 		}
 		return result
-	}
-}
-
-/// Where background tasks run. Claude only is today's behaviour; the others let Bol send connector-free work
-/// to DeepSeek, which is cheaper but has no Slack, Jira, Gmail, Drive or Calendar.
-enum ProviderMode: String, Codable, CaseIterable {
-	case claude, smart, ask
-
-	init(from decoder: Decoder) throws {
-		self = ProviderMode(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .claude
-	}
-
-	var title: String {
-		switch self {
-		case .claude: return "Claude only"
-		case .smart: return "Smart savings (DeepSeek for simple tasks)"
-		case .ask: return "Ask me each time"
-		}
 	}
 }
