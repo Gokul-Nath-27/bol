@@ -1470,20 +1470,6 @@ final class HUD {
 		startTracking()
 	}
 
-	private var wasVisibleBeforePrompt = false
-	/// A system prompt (Keychain) is about to show or has been answered: the bar leaves so the prompt gets the keyboard.
-	func setSystemPrompt(isShowing: Bool) {
-		if isShowing {
-			wasVisibleBeforePrompt = panel.isVisible
-			panel.acceptsKeys = false
-			panel.orderOut(nil)
-			NSApp.deactivate()
-		} else if wasVisibleBeforePrompt {
-			wasVisibleBeforePrompt = false
-			panel.orderFrontRegardless()
-		}
-	}
-
 	/// Keeps the voice bar out of screenshots Bol takes to operate the Mac (it stays visible to you).
 	func setHiddenFromCapture(isHidden: Bool) {
 		panel.sharingType = isHidden ? .none : .readOnly
