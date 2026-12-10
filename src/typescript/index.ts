@@ -19,6 +19,8 @@ import {
 	requestMcpStatus,
 	resetSession,
 	say,
+	setAccount,
+	setProvider,
 	setModel,
 	signInToServer,
 	stopTask,
@@ -66,6 +68,12 @@ rl.on('line', async (line) => {
 			break
 		case 'forgetThread':
 			await forgetThread({ sessionId: cmd.sessionId })
+			break
+		case 'setAccount':
+			await setAccount({ name: cmd.name })
+			break
+		case 'setProvider':
+			setProvider({ mode: cmd.mode, key: cmd.key ?? null })
 			break
 		case 'setModel':
 			await setModel({ model: cmd.model })

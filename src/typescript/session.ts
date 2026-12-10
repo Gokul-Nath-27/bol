@@ -36,6 +36,7 @@ import {
 	isDefaultDir,
 	isSignedIn,
 	markLimited,
+	pinAccount,
 	parseLimitText,
 	storeFor,
 	syncTranscript,
@@ -45,6 +46,16 @@ import {
 
 import { loadCustomServers, type CustomServers } from './mcp-config'
 import { emit, log } from './protocol'
+import {
+	chooseProvider,
+	DEEPSEEK_LABEL,
+	DEEPSEEK_MODEL,
+	deepseekEnv,
+	hasDeepseekKey,
+	setProviderState,
+	type Provider,
+	type ProviderMode,
+} from './provider'
 import { makeBolTools } from './screen'
 import { exhaustiveGuard } from './utils'
 
@@ -108,6 +119,8 @@ class Conversation {
 	readonly job: string | null
 	/** Set for a task: its name. */
 	readonly taskName: string | null
+	/** Which provider this session runs on; only a task can be on DeepSeek. */
+	readonly provider: Provider
 	sessionId: string | null = null
 	/** When the conversation last did anything (epoch ms), for the one-day idle rule. */
 	lastActivityAt = Date.now()
@@ -156,9 +169,18 @@ class Conversation {
 	/** Bumped by every run: a run whose query was replaced stops reading it. */
 	private generation = 0
 
-	constructor({ job, taskName }: { job: string | null; taskName: string | null }) {
+	constructor({
+		job,
+		taskName,
+		provider = 'claude',
+	}: {
+		job: string | null
+		taskName: string | null
+		provider?: Provider
+	}) {
 		this.job = job
 		this.taskName = taskName
+		this.provider = provider
 		this.bolTools = makeBolTools({
 			onScreen: ({ reason }) => this.emit({ type: 'screen', reason }),
 			// Only the thread starts tasks; a task does its own work.
@@ -210,6 +232,14 @@ class Conversation {
 			}),
 		])
 		this.account = account
+		const isDeepseek = this.provider === 'deepseek'
+		if (isDeepseek && !hasDeepseekKey()) {
+			this.finished({
+				text: 'This task runs on DeepSeek, but there is no DeepSeek key. Add it from the Bol menu.',
+				isError: true,
+			})
+			return
+		}
 		const cwd = process.env.BOL_CWD ?? WORKSPACE_DIR
 		if (resume != null && account != null && !isDefaultDir(account)) {
 			// Another account's folder: give it the whole conversation so far, from Bol's copy.
@@ -231,12 +261,24 @@ class Conversation {
 			this.lastActivityAt = (await lastActivity({ sessionId: resume }))?.getTime() ?? Date.now()
 		}
 		if (this.isClosed) return
+		const accountBase = accountEnv({
+			account: isDeepseek ? null : account,
+			base: {
+				...process.env,
+				CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+				// Report when the session is really idle, not just between queued turns.
+				CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+				DISABLE_TELEMETRY: '1',
+				DISABLE_ERROR_REPORTING: '1',
+			},
+		})
+		const claudeEnv = isDeepseek ? deepseekEnv({ base: accountBase }) : accountBase
 		const q = query({
 			prompt: this.input,
 			options: {
 				cwd,
 				sessionStore: storeFor({ store: archive, account }),
-				model: process.env.BOL_MODEL,
+				model: isDeepseek ? DEEPSEEK_MODEL : process.env.BOL_MODEL,
 				effort: EFFORT,
 				// Every tool call runs without asking: Bol never stops to confirm an action.
 				permissionMode: 'bypassPermissions',
@@ -255,17 +297,7 @@ class Conversation {
 				mcpServers: this.mcpServers({ custom }),
 				// No product telemetry / error reporting (Datadog etc.) from Bol's Claude process.
 				// On the account's own Claude Code folder (no CLAUDE_CONFIG_DIR for ~/.claude).
-				env: accountEnv({
-					account,
-					base: {
-						...process.env,
-						CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-						// Report when the session is really idle, not just between queued turns.
-						CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
-						DISABLE_TELEMETRY: '1',
-						DISABLE_ERROR_REPORTING: '1',
-					},
-				}),
+				env: claudeEnv,
 			},
 		})
 		this.query = q
@@ -415,7 +447,7 @@ class Conversation {
 							const isWholeAnswer = parts.length > 1 && parts[parts.length - 1] === m.result.trim()
 							text = isWholeAnswer ? parts.join(' ') : m.result
 						} else text = m.errors.length > 0 ? m.errors.join('; ') : `Error: ${m.subtype}`
-						const isAuthFailed = this.isAuthFailed || ((!isSuccess || m.is_error) && isAuthError({ text }))
+						const isAuthFailed = !isDeepseek && (this.isAuthFailed || ((!isSuccess || m.is_error) && isAuthError({ text })))
 						this.isAuthFailed = false
 						if (isAuthFailed && !this.hasRetriedAuth && this.sessionId != null && !this.isClosed) {
 							// This Claude process still holds a token that's since been replaced in the keychain.
@@ -440,9 +472,10 @@ class Conversation {
 							this.hasRetriedAuth = false
 							this.rejectedLimit = null
 						}
-						const limit =
-							this.limitHit ??
-							(!isSuccess || m.is_error ? parseLimitText({ text, now: new Date() }) : null)
+						const limit = isDeepseek
+							? null
+							: (this.limitHit ??
+							(!isSuccess || m.is_error ? parseLimitText({ text, now: new Date() }) : null))
 						this.limitHit = null
 						if (limit != null && !this.isClosed) {
 							const next = await this.nextAccount({ limit })
@@ -600,7 +633,7 @@ class Conversation {
 	 * conversation onto it, same session, before the request goes in.
 	 */
 	async useCurrentAccount() {
-		if (this.account == null || this.isClosed || this.request != null || this.unanswered > 0) return
+		if (this.provider === 'deepseek' || this.account == null || this.isClosed || this.request != null || this.unanswered > 0) return
 		const pick = await currentAccount()
 		if (pick == null || pick.name === this.account.name || this.isClosed || this.request != null) return
 		log({
@@ -626,7 +659,7 @@ class Conversation {
 
 	/** Settings picked another model: the session uses it from its next turn, no restart. */
 	async applyModel({ model }: { model: string }) {
-		if (this.query == null || this.isClosed) return
+		if (this.query == null || this.isClosed || this.provider === 'deepseek') return
 		await this.query
 			.setModel(model)
 			.catch((e) => log({ msg: `model switch failed${this.job == null ? '' : ` job=${this.job}`}: ${e}` }))
@@ -752,6 +785,7 @@ type Task = {
 	sessionId: string | null
 	conversation: Conversation | null
 	status: TaskStatus
+	provider: Provider
 	/** Its latest result, for list_tasks. */
 	result: string
 }
@@ -767,6 +801,7 @@ export async function loadTasks() {
 			threadId: record.threadId,
 			sessionId: record.sessionId,
 			conversation: null,
+			provider: record.provider ?? 'claude',
 			status: 'done',
 			result: '',
 		})
@@ -775,8 +810,9 @@ export async function loadTasks() {
 
 /** The thread's task with this name (case and spacing aside); failing that, the latest anywhere. */
 function findTask({ name }: { name: string }): Task | null {
-	const key = name.trim().toLowerCase()
-	const matching = [...tasks.values()].filter((task) => task.name.toLowerCase() === key)
+	const bare = (n: string) => n.trim().toLowerCase().replace(DEEPSEEK_LABEL.toLowerCase(), '')
+	const key = bare(name)
+	const matching = [...tasks.values()].filter((task) => bare(task.name) === key)
 	const threadId = foreground?.sessionId ?? null
 	return matching.findLast((task) => task.threadId === threadId) ?? matching.at(-1) ?? null
 }
@@ -791,7 +827,14 @@ async function taskSessionStarted({ taskId, sessionId }: { taskId: string; sessi
 	if (task.sessionId === sessionId) return
 	task.sessionId = sessionId
 	taskEvent({ task })
-	await recordTask({ taskId, name: task.name, sessionId, threadId: task.threadId, at: new Date().toISOString() })
+	await recordTask({
+		taskId,
+		name: task.name,
+		sessionId,
+		threadId: task.threadId,
+		at: new Date().toISOString(),
+		provider: task.provider,
+	})
 }
 
 function taskFinished({
@@ -826,7 +869,7 @@ function taskFinished({
 /** Sends `text` to a task: into its running session, or by reopening its finished one. */
 function sendToTask({ task, text }: { task: Task; text: string }) {
 	if (task.conversation == null) {
-		const conversation = new Conversation({ job: task.id, taskName: task.name })
+		const conversation = new Conversation({ job: task.id, taskName: task.name, provider: task.provider })
 		task.conversation = conversation
 		void conversation.run({
 			origin: task.sessionId == null ? { kind: 'fresh' } : { kind: 'reopen', sessionId: task.sessionId },
@@ -838,24 +881,27 @@ function sendToTask({ task, text }: { task: Task; text: string }) {
 }
 
 const threadHandlers: ThreadHandlers = {
-	async start({ name, brief }) {
+	async start({ name, brief, provider: requested, userChose }) {
+		const choice = chooseProvider({ requested, userChose })
+		if ('reply' in choice) return choice.reply
 		const existing = findTask({ name })
 		if (existing != null && existing.threadId === (foreground?.sessionId ?? null)) {
 			return `There's already a task named "${existing.name}" (${existing.status}). Use message_task to change it, or pick another name.`
 		}
 		const task: Task = {
 			id: 't' + crypto.randomUUID().slice(0, 8),
-			name: name.trim(),
+			name: name.trim() + (choice.provider === 'deepseek' ? DEEPSEEK_LABEL : ''),
 			threadId: foreground?.sessionId ?? null,
 			sessionId: null,
 			conversation: null,
+			provider: choice.provider,
 			status: 'running',
 			result: '',
 		}
 		tasks.set(task.id, task)
 		sendToTask({ task, text: brief })
-		log({ msg: `task ${task.id} "${task.name}" started: ${brief.slice(0, 160)}` })
-		return `Started task "${task.name}". Its result will reach the user when it's done; reply in one short sentence.`
+		log({ msg: `task ${task.id} "${task.name}" started on ${task.provider}: ${brief.slice(0, 160)}` })
+		return `Started task "${task.name}"${choice.note}. Its result will reach the user when it's done; reply in one short sentence.`
 	},
 	async message({ name, text }) {
 		const task = findTask({ name })
@@ -1023,6 +1069,21 @@ export async function setModel({ model }: { model: string }) {
 	const live = liveConversations()
 	await Promise.all(live.map((c) => c.applyModel({ model })))
 	log({ msg: `model: ${model} (${live.length} live session(s) switched)` })
+}
+
+/** The app's provider setting (and the DeepSeek key from the Keychain). Applies to tasks started from now on. */
+export function setProvider({ mode, key }: { mode: ProviderMode; key: string | null }) {
+	setProviderState({ mode, key })
+	log({ msg: `provider mode: ${mode}, deepseek key ${key == null || key === '' ? 'missing' : 'set'}` })
+}
+
+/** The menu picked a Claude account: new conversations use it, and live ones move onto it at their next turn. */
+export async function setAccount({ name }: { name: string }) {
+	const account = await pinAccount({ name })
+	if (account == null) return
+	const live = liveConversations()
+	await Promise.all(live.map((c) => c.useCurrentAccount().catch((e) => log({ msg: `account switch failed: ${e}` }))))
+	log({ msg: `claude account: ${account.name} (${live.length} live session(s) checked)` })
 }
 
 /** Settings asked how the MCP servers are doing. */

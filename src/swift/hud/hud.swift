@@ -84,6 +84,8 @@ final class HUDModel: ObservableObject {
 	var onSubmit: () -> Void = {}
 	/// Esc in the text field.
 	var onCancel: () -> Void = {}
+	/// The bar is being dragged by its background (true while moving, false when dropped).
+	var onBarDrag: (Bool) -> Void = { _ in }
 	/// ⌘V in the text field: true if the clipboard was taken as attachments (files, an image) or was empty;
 	/// false lets the field paste it as text at the cursor.
 	var onPaste: () -> Bool = { false }
@@ -170,6 +172,14 @@ private struct Bar: View {
 			Log.info(message: "drop: \(isTargeted ? "dragging entered" : "dragging exited") the bar")
 		}
 		.background(GeometryReader { g in Color.clear.preference(key: BarFrameKey.self, value: g.frame(in: .global)) })
+		// Drag the bar anywhere by its background. Buttons, the text field and selectable text keep their own
+		// clicks and drags (a child's gesture wins over this one). The panel moves with the pointer itself.
+		.contentShape(Rectangle())
+		.gesture(
+			DragGesture(minimumDistance: 3, coordinateSpace: .global)
+				.onChanged { _ in model.onBarDrag(true) }
+				.onEnded { _ in model.onBarDrag(false) }
+		)
 		.animation(isReducingMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: model.phase)
 		.animation(.easeOut(duration: 0.16), value: model.text)
 		.animation(.easeOut(duration: 0.2), value: model.activity)
@@ -481,7 +491,7 @@ private struct BarContent: View {
 					.font(.system(size: 12)).foregroundStyle(.white.opacity(0.4))
 					.lineLimit(1).truncationMode(.tail)
 			}
-			ReplyBody(text: model.text, maxHeight: ReplyBody.maxHeight)
+			ReplyBody(text: model.text, maxHeight: ReplyBody.maxHeight, isSelectable: model.phase != .speaking)
 		case .notice:
 			if !model.text.isEmpty {
 				Text(model.text)
@@ -584,6 +594,8 @@ private struct ReplyBody: View {
 	let maxHeight: CGFloat
 	var fontSize: CGFloat = 15.5
 	var opacity: Double = 0.95
+	/// Selectable text takes over mouse drags, so the bar can't be dragged by it: off while speaking.
+	var isSelectable = true
 	@State private var contentHeight: CGFloat = 0
 
 	var body: some View {
@@ -635,7 +647,14 @@ private struct ReplyBody: View {
 				}
 			}
 		}
-		.textSelection(.enabled)
+		.modifier(SelectableText(isOn: isSelectable))
+	}
+}
+
+private struct SelectableText: ViewModifier {
+	let isOn: Bool
+	@ViewBuilder func body(content: Content) -> some View {
+		if isOn { content.textSelection(.enabled) } else { content }
 	}
 }
 
@@ -1216,6 +1235,7 @@ final class HUD {
 		dropTarget.onDrop = { [weak self] urls in self?.model.onDrop(urls) }
 		panel.contentView = dropTarget
 		panel.onCancel = { [weak self] in self?.model.onCancel() }
+		model.onBarDrag = { [weak self] isMoving in self?.dragBar(isMoving: isMoving) }
 		for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
 			NotificationCenter.default.addObserver(forName: name, object: panel, queue: nil) { [weak self] _ in
 				guard let self else { return }
@@ -1487,6 +1507,13 @@ final class HUD {
 	/// above the Dock; the panel reaches `shadowRoom` below that (over the Dock / past the screen edge), but
 	/// that part is transparent and click-through.
 	private func position() {
+		if let anchor = savedAnchor() {
+			panel.setFrame(
+				NSRect(
+					x: anchor.x - Self.canvas.width / 2, y: anchor.y - Self.shadowRoom,
+					width: Self.canvas.width, height: Self.canvas.height), display: false)
+			return
+		}
 		let mouse = NSEvent.mouseLocation
 		let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
 		guard let f = screen?.visibleFrame else { return }
@@ -1494,6 +1521,48 @@ final class HUD {
 			NSRect(
 				x: f.midX - Self.canvas.width / 2, y: f.minY + Self.barBottomGap - Self.shadowRoom,
 				width: Self.canvas.width, height: Self.canvas.height), display: false)
+	}
+
+	// MARK: Moving the bar
+
+	/// Pointer and panel origin when the current move began.
+	private var moveStart: (mouse: NSPoint, origin: NSPoint)?
+	private static let anchorKey = "barAnchor"
+
+	/// Follows the pointer while the bar is dragged by its background (free across displays); saves where it
+	/// was dropped. Uses screen coordinates, not the gesture's, since those shift as the window moves.
+	private func dragBar(isMoving: Bool) {
+		let mouse = NSEvent.mouseLocation
+		if isMoving {
+			if moveStart == nil { moveStart = (mouse, panel.frame.origin) }
+			guard let start = moveStart else { return }
+			panel.setFrameOrigin(
+				NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+		} else {
+			moveStart = nil
+			let f = panel.frame
+			// The bar's bottom-center: it grows upward from here.
+			UserDefaults.standard.set([f.midX, f.minY + Self.shadowRoom], forKey: Self.anchorKey)
+		}
+	}
+
+	/// Where the bar was last dropped, kept on the visible part of a connected screen (the nearest one, if that
+	/// display is gone), or nil if it was never moved.
+	private func savedAnchor() -> NSPoint? {
+		guard let xy = UserDefaults.standard.array(forKey: Self.anchorKey) as? [Double], xy.count == 2 else {
+			return nil
+		}
+		let p = NSPoint(x: xy[0], y: xy[1])
+		func distance(_ r: NSRect) -> CGFloat {
+			hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+		}
+		guard let f = NSScreen.screens.map(\.visibleFrame).min(by: { distance($0) < distance($1) }) else {
+			return nil
+		}
+		// Keep at least a good part of the bar on screen, with room for it to grow upward.
+		let mx = min(160, f.width / 2)
+		let top = min(140, f.height)
+		return NSPoint(x: min(max(p.x, f.minX + mx), f.maxX - mx), y: min(max(p.y, f.minY), f.maxY - top))
 	}
 
 	// MARK: Dragging files onto the bar
@@ -1573,6 +1642,9 @@ final class HUD {
 
 	private func trackPointer() {
 		guard panel.isVisible, barRect != .zero else { return }
+		// Mid-move the panel trails the pointer (more so while the waveform animates), so the pointer can
+		// briefly sit outside the stale bar rect; switching mouse events off then would cut the drag short.
+		if moveStart != nil { return }
 		let p = NSEvent.mouseLocation
 		let f = panel.frame
 		// SwiftUI global rect (top-left origin) → screen coordinates (bottom-left origin).

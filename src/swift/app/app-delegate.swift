@@ -451,21 +451,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.submenu = modelMenu
 		menu.addItem(model)
 
+		// Where background tasks run: Claude only, or DeepSeek for simple connector-free ones.
+		let providerName =
+			config.providerMode == .claude
+			? "Claude only" : config.providerMode == .smart ? "Smart savings" : "Ask each time"
+		let provider = NSMenuItem(title: "Task Provider: \(providerName)", action: nil, keyEquivalent: "")
+		provider.image = symbolImage(name: "bolt.horizontal")
+		let providerMenu = NSMenu()
+		for option in ProviderMode.allCases {
+			let entry = item(title: option.title, action: #selector(pickProviderMode(_:)))
+			entry.representedObject = option.rawValue
+			entry.state = config.providerMode == option ? .on : .off
+			providerMenu.addItem(entry)
+		}
+		providerMenu.addItem(.separator())
+		providerMenu.addItem(
+			item(
+				title: DeepSeekKey.load() == nil ? "Set DeepSeek Key…" : "Replace DeepSeek Key…",
+				action: #selector(setDeepSeekKey)))
+		provider.submenu = providerMenu
+		provider.toolTip =
+			"The voice conversation always runs on Claude. Smart savings lets Bol run simple tasks that need no Slack, Jira, Gmail, Drive or Calendar on DeepSeek, which is cheaper."
+		menu.addItem(provider)
+
 		// Which Claude account Bol is on, when it can switch between several.
 		if let claude = ClaudeAccounts.load(), claude.accounts.count > 1 {
 			let account = NSMenuItem(title: "Claude Account: \(claude.active)", action: nil, keyEquivalent: "")
 			account.image = symbolImage(name: "person.2")
 			let accountMenu = NSMenu()
 			for entry in claude.accounts {
-				let row = item(title: claude.title(account: entry), action: nil)
+				let row = item(title: claude.title(account: entry), action: #selector(pickClaudeAccount(_:)))
+				row.representedObject = entry.name
 				row.state = entry.name == claude.active ? .on : .off
-				row.isEnabled = false
 				row.toolTip = entry.configDir
 				accountMenu.addItem(row)
 			}
 			account.submenu = accountMenu
 			account.toolTip =
-				"Bol moves to another account when this one hits its usage limit, and back once it resets."
+				"Pick an account to run new conversations and tasks on. Your pick stays until you pick again or it hits its usage limit; then Bol moves to another and back to the primary once it resets."
 			menu.addItem(account)
 		}
 
@@ -540,6 +563,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	@objc private func pickModel(_ sender: NSMenuItem) {
 		guard let id = sender.representedObject as? String, let model = ClaudeModel(rawValue: id) else { return }
 		session?.settings.model.config.claudeModel = model
+	}
+
+	@objc private func pickProviderMode(_ sender: NSMenuItem) {
+		guard let raw = sender.representedObject as? String, let mode = ProviderMode(rawValue: raw) else { return }
+		session?.settings.model.config.providerMode = mode
+	}
+
+	/// Asks for the DeepSeek key once and keeps it in the Keychain.
+	@objc private func setDeepSeekKey() {
+		NSApp.activate(ignoringOtherApps: true)
+		let alert = NSAlert()
+		alert.messageText = "DeepSeek API key"
+		alert.informativeText = "Stored in your Mac's Keychain. Bol only uses it for tasks run on DeepSeek."
+		let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+		// A copied key is filled in for you (⌘V may not reach this field from a menu bar app).
+		if let copied = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+			copied.hasPrefix("sk-"), copied.count > 20, !copied.contains(" ")
+		{
+			field.stringValue = copied
+		}
+		alert.accessoryView = field
+		alert.addButton(withTitle: "Save")
+		alert.addButton(withTitle: "Cancel")
+		alert.window.initialFirstResponder = field
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !key.isEmpty, DeepSeekKey.save(key) else { return }
+		session?.controller.brain.sendProvider()
+	}
+
+	@objc private func pickClaudeAccount(_ sender: NSMenuItem) {
+		guard let name = sender.representedObject as? String else { return }
+		session?.controller.brain.setAccount(name: name)
 	}
 
 	@objc private func openSettings() { session?.settings.show() }
