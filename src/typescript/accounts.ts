@@ -27,6 +27,8 @@ const State = z.object({
 	active: z.string(),
 	accounts: z.array(z.object({ name: z.string().min(1), configDir: z.string().min(1) })),
 	limitedUntil: z.record(z.string(), z.string()).default({}),
+	/** A manual pick from the menu: used even after the primary's limit resets, until the user picks again or it hits a limit. */
+	pinned: z.string().optional(),
 })
 export type AccountsState = z.infer<typeof State>
 
@@ -67,6 +69,9 @@ function isLimited({ state, name, now }: { state: AccountsState; name: string; n
  */
 export function pickAccount({ state, now }: { state: AccountsState; now: Date }): Account | null {
 	const byName = (name: string) => state.accounts.find((a) => a.name === name)
+	// A manual pick wins, even when that account is marked limited (the user chose it; a fresh limit hit unpins it).
+	const pinned = state.pinned == null ? undefined : byName(state.pinned)
+	if (pinned != null) return pinned
 	const primary = byName(state.primary) ?? state.accounts[0]
 	if (primary == null) return null
 	if (!isLimited({ state, name: primary.name, now })) return primary
@@ -92,8 +97,10 @@ export function failover({
 	now: Date
 }): { state: AccountsState; next: Account | null } {
 	const next: AccountsState = { ...state, limitedUntil: { ...state.limitedUntil, [name]: until.toISOString() } }
+	if (next.pinned === name) delete next.pinned // the manual pick ran out: automatic failover takes over
 	const free = next.accounts.filter((a) => a.name !== name && !isLimited({ state: next, name: a.name, now }))
-	const pick = free.find((a) => a.name === next.primary) ?? free[0] ?? null
+	const pick =
+		free.find((a) => a.name === next.pinned) ?? free.find((a) => a.name === next.primary) ?? free[0] ?? null
 	if (pick != null) next.active = pick.name
 	return { state: next, next: pick }
 }
@@ -305,6 +312,21 @@ export function currentAccount(): Promise<Account | null> {
 			await saveAccounts({ state: { ...state, active: pick.name, limitedUntil } })
 		}
 		return pick
+	})
+}
+
+/** The user picked `name` in the menu: new conversations and turns run on it until they pick again or it hits a limit. */
+export function pinAccount({ name }: { name: string }): Promise<Account | null> {
+	return serially(async () => {
+		const state = await loadAccounts()
+		const account = state.accounts.find((a) => a.name === name)
+		if (account == null) {
+			log({ msg: `claude account: no account called ${name}` })
+			return null
+		}
+		await saveAccounts({ state: { ...state, active: name, pinned: name } })
+		log({ msg: `claude account: ${state.active} -> ${name} (picked in the menu)` })
+		return account
 	})
 }
 

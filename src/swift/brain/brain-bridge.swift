@@ -87,8 +87,12 @@ final class BrainBridge {
 	private var stdin: FileHandle?
 	private var buffer = Data()
 	private var restartCount = 0
+	private var providerMode: ProviderMode
 
-	init(config: Config) { settings = LaunchSettings(config: config) }
+	init(config: Config) {
+		settings = LaunchSettings(config: config)
+		providerMode = config.providerMode
+	}
 
 	func start() {
 		guard process == nil else { return }
@@ -148,6 +152,7 @@ final class BrainBridge {
 			self.process = process
 			stdin = inPipe.fileHandleForWriting
 			Log.info(message: "brain: started \(executable.path)")
+			sendProvider()
 		} catch {
 			Log.info(message: "brain: failed to start \(error)")
 		}
@@ -158,6 +163,10 @@ final class BrainBridge {
 	func update(config: Config) -> Bool {
 		let newSettings = LaunchSettings(config: config)
 		let isNewModel = newSettings.claudeModel != settings.claudeModel
+		if config.providerMode != providerMode {
+			providerMode = config.providerMode
+			sendProvider()
+		}
 		guard newSettings != settings else {
 			settings = newSettings
 			// Only the model changed: the running thread and its tasks switch from their next turn.
@@ -196,6 +205,10 @@ final class BrainBridge {
 	func forget(thread sessionId: String) { send(command: .forgetThread(sessionId: sessionId)) }
 	/// Asks for an `mcpStatus` event.
 	func requestMCPStatus() { send(command: .mcpStatus) }
+	/// The menu picked a Claude account (a manual pick that stays until the next pick or its limit).
+	func setAccount(name: String) { send(command: .setAccount(name: name)) }
+	/// Tells the brain which provider tasks may use and the DeepSeek key (read from the Keychain; never logged).
+	func sendProvider() { send(command: .setProvider(mode: providerMode.rawValue, key: DeepSeekKey.load())) }
 	func controlResult(id: String, result: ControlResult) {
 		send(command: .controlResult(id: id, text: result.text, isError: result.isError, images: result.imagePaths))
 	}
@@ -218,9 +231,11 @@ final class BrainBridge {
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
 		case mcpStatus
 		case setModel(model: String)
+		case setAccount(name: String)
+		case setProvider(mode: String, key: String?)
 
 		private enum Key: String, CodingKey {
-			case type, text, job, seq, id, isError, images, sessionId, name, model
+			case type, text, job, seq, id, isError, images, sessionId, name, model, mode, key
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -255,6 +270,13 @@ final class BrainBridge {
 			case .setModel(let model):
 				try container.encode("setModel", forKey: .type)
 				try container.encode(model, forKey: .model)
+			case .setAccount(let name):
+				try container.encode("setAccount", forKey: .type)
+				try container.encode(name, forKey: .name)
+			case .setProvider(let mode, let key):
+				try container.encode("setProvider", forKey: .type)
+				try container.encode(mode, forKey: .mode)
+				try container.encode(key, forKey: .key)
 			case .controlResult(let id, let text, let isError, let images):
 				try container.encode("controlResult", forKey: .type)
 				try container.encode(id, forKey: .id)
