@@ -43,6 +43,10 @@ enum Constants {
 
 	/// Dev-only hooks (demo recordings, HUD previews): `defaults write <bundle id> BolDevHooks -bool true`.
 	static let devHooksDefaultsKey = "BolDevHooks"
+	/// Dev-only (with BolDevHooks): replies take as long as the speech would, but make no sound.
+	static let devFakeSpeechDefaultsKey = "BolDevFakeSpeech"
+	/// Dev-only: scales how long that stand-in speech lasts (0.2 = five times faster).
+	static let devFakeSpeechScaleDefaultsKey = "BolDevFakeSpeechScale"
 	static let sayNotification = Notification.Name("com.agentbol.bol.say")
 	static let previewHUDNotification = Notification.Name("com.agentbol.bol.previewHUD")
 	/// Dev-only: run a menu action by name (stop, newConversation, sendToBackground, stopBackground, state, permissions…).
@@ -83,6 +87,17 @@ enum Constants {
 	/// The speaker's audio engine pauses once it has been silent this long, so an idle Bol holds no output
 	/// device open (a reply right after another reuses the running engine).
 	static let speakerIdleSeconds = 3.0
+
+	// MARK: Results inbox (seconds)
+
+	/// How often the drain re-checks, so a missed state change can't strand an unread result.
+	static let drainWatchdogSeconds = 1.0
+	/// A second Esc within this long of the first holds the whole queue.
+	static let holdEscSeconds = 2.0
+	/// Pause between one queued item and the next.
+	static let interItemPauseSeconds = 0.7
+	/// Pause after Stop, so "Stopped" is seen before the queue goes on.
+	static let stopPauseSeconds = 1.2
 
 	// MARK: Brain
 
