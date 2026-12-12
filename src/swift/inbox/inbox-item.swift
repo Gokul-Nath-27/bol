@@ -182,6 +182,18 @@ enum InboxSpeech {
 		max(1, Double(text.split(whereSeparator: \.isWhitespace).count) / 2.6)
 	}
 
+	/// Results that land close together are told together: a new one waits for this long of quiet...
+	static let batchQuietSeconds = 2.0
+	/// ...but never makes the first of them wait longer than this.
+	static let batchMaxSeconds = 5.0
+
+	/// When a result that just arrived may start being read, if it began a burst at `firstArrival`: after
+	/// `batchQuietSeconds` of quiet, capped at `batchMaxSeconds` from the first. Three tasks finishing a second or
+	/// two apart then become one summary instead of three interruptions.
+	static func batchPause(firstArrival: Date, now: Date) -> Date {
+		min(firstArrival.addingTimeInterval(batchMaxSeconds), now.addingTimeInterval(batchQuietSeconds))
+	}
+
 	/// Cut off before this much of the speech played: the item stays unread, to be read again.
 	static let replayBelowFraction = 0.5
 

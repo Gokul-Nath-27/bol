@@ -4,7 +4,10 @@ import Foundation
 enum Constants {
 	// MARK: Files (~/.bol)
 
-	static let bolDirectory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".bol")
+	/// Scripted tests set BOL_HOME to run a sandboxed copy with its own ~/.bol (NSHomeDirectory ignores $HOME).
+	static let bolDirectory = URL(
+		fileURLWithPath: ProcessInfo.processInfo.environment["BOL_HOME"] ?? NSHomeDirectory()
+	).appendingPathComponent(".bol")
 	static let configFile = bolDirectory.appendingPathComponent("config.json")
 	static let logFile = bolDirectory.appendingPathComponent("bol.log")
 	static let memoryDirectory = bolDirectory.appendingPathComponent("memory")

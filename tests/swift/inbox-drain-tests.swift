@@ -281,3 +281,32 @@ import Testing
 		#expect(spoken.hasSuffix("The full text is on screen."))
 	}
 }
+
+@Suite struct InboxBatchTests {
+	private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+	@Test func aLoneResultWaitsOnlyForTheQuietWindow() {
+		#expect(InboxSpeech.batchPause(firstArrival: t0, now: t0) == t0.addingTimeInterval(2))
+	}
+
+	@Test func eachNeighbourExtendsTheWait() {
+		#expect(InboxSpeech.batchPause(firstArrival: t0, now: t0.addingTimeInterval(1.5)) == t0.addingTimeInterval(3.5))
+	}
+
+	@Test func theFirstResultNeverWaitsMoreThanFiveSeconds() {
+		#expect(InboxSpeech.batchPause(firstArrival: t0, now: t0.addingTimeInterval(4)) == t0.addingTimeInterval(5))
+		#expect(InboxSpeech.batchPause(firstArrival: t0, now: t0.addingTimeInterval(30)) == t0.addingTimeInterval(5))
+	}
+
+	@Test func threeResultsInABurstLandInOneSummary() {
+		var context = DrainContext(voice: .idle, now: t0.addingTimeInterval(5))
+		context.pausedUntil = InboxSpeech.batchPause(firstArrival: t0, now: t0.addingTimeInterval(3))
+		let queue = (0..<3).map {
+			InboxItem(
+				id: "r\($0)", taskId: "t\($0)", name: "T\($0)", text: "x", createdAt: t0.addingTimeInterval(Double($0)))
+		}
+		#expect(drainDecision(context: context, queue: queue) == .speakSummary(ids: ["r0", "r1", "r2"]))
+		context.now = t0.addingTimeInterval(4.9)
+		#expect(drainDecision(context: context, queue: queue) == .wait)
+	}
+}
