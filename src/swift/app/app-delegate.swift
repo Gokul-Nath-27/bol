@@ -87,6 +87,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		applyShortcuts(config: config)
 
 		controller.onStateChange = { [weak self] in self?.controllerChanged() }
+		controller.inboxModel.onShowList = { [weak threads] in MainActor.assumeIsolated { threads?.show(updates: true) }
+		}
+		controller.onOpenTask = { [weak threads] taskId in
+			MainActor.assumeIsolated { threads?.show(task: taskId) }
+		}
 		updates.onChange = { [weak self] in self?.controllerChanged() }
 		updates.isAutomatic = { [weak model] in model?.config.isAutoUpdateEnabled ?? true }
 		updates.isIdle = { [weak self, weak controller] in
@@ -156,6 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	/// Claude Code missing or signed out blocks the assistant: setup reopens at the failing step.
 	private func startAssistantIfReady() {
+		// Scripted tests (BolDevHooks + BolDevFakeSpeech) run without Claude Code: no brain request is ever made.
+		if UserDefaults.standard.bool(forKey: Constants.devHooksDefaultsKey),
+			UserDefaults.standard.bool(forKey: Constants.devFakeSpeechDefaultsKey)
+		{
+			startAssistant()
+			return
+		}
 		Task { @MainActor [weak self] in
 			let status = await EngineStatus.check()
 			if status.isReady {
@@ -214,12 +226,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	func applicationWillTerminate(_ notification: Notification) {
+		session?.controller.recordStoppedTasks(because: "Bol quit")
 		session?.controller.brain.stop()
 	}
 
 	private func controllerChanged() {
 		guard let session else { return }
 		session.icon.update(state: session.controller.state)
+		session.icon.setBadge(count: session.controller.pendingCount)
 		if let menu = session.statusItem.menu, menu.highlightedItem != nil || isMenuOpen { rebuild(menu: menu) }
 	}
 
@@ -239,6 +253,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			case "sendToBackground": controller.sendToBackground()
 			case "stopBackground": controller.stopTasks()
 			case "state": Log.info(message: "dev state: \(controller.debugDescription)")
+			case "injectResult":
+				let info = note.userInfo ?? [:]
+				controller.devDeliver(
+					name: info["name"] as? String ?? "Dev task", text: info["text"] as? String ?? "Done.",
+					isError: info["isError"] as? Bool ?? false, id: info["id"] as? String,
+					age: (info["age"] as? NSNumber)?.doubleValue ?? 0)
+			case "foregroundReply":
+				controller.devForegroundReply(text: note.userInfo?["text"] as? String ?? "Here you go.")
+			case "inbox": controller.devLogInbox()
+			case "escape", "talk", "dictateStart", "dictateEnd", "type", "restartBrain", "silent", "beginRequest":
+				controller.devPerform(action: note.userInfo?["action"] as? String ?? "", info: note.userInfo ?? [:])
 			case "requestAccessibility": MacPermission.accessibility.request()
 			case "requestScreenRecording": MacPermission.screenRecording.request()
 			case "requestSystemAudio": MacPermission.systemAudio.request()
@@ -385,6 +410,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			menu.addItem(background)
 		}
 
+		// Results waiting to be heard or read
+		let pending = controller.inboxModel.unread
+		if !pending.isEmpty {
+			menu.addItem(.separator())
+			let updates = item(
+				title: "\(controller.inboxModel.title)…", action: #selector(openUpdates),
+				symbol: controller.inboxModel.hasError ? "exclamationmark.triangle" : "tray.full")
+			updates.toolTip = "Open the list. Or say “what did I miss”."
+			menu.addItem(updates)
+			menu.addItem(item(title: "Read My Updates", action: #selector(readUpdates), symbol: "speaker.wave.2"))
+		}
+
 		// Work going on out of sight: the thread, and the tasks it started
 		if controller.isWorkingInBackground || !controller.tasks.isEmpty {
 			menu.addItem(.separator())
@@ -450,6 +487,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 		model.submenu = modelMenu
 		menu.addItem(model)
+
+		// Which Claude account Bol is on, when it can switch between several.
+		if let claude = ClaudeAccounts.load(), claude.accounts.count > 1 {
+			let account = NSMenuItem(title: "Claude Account: \(claude.active)", action: nil, keyEquivalent: "")
+			account.image = symbolImage(name: "person.2")
+			let accountMenu = NSMenu()
+			for entry in claude.accounts {
+				let row = item(title: claude.title(account: entry), action: nil)
+				row.state = entry.name == claude.active ? .on : .off
+				row.isEnabled = false
+				row.toolTip = entry.configDir
+				accountMenu.addItem(row)
+			}
+			account.submenu = accountMenu
+			account.toolTip =
+				"Bol moves to another account when this one hits its usage limit, and back once it resets."
+			menu.addItem(account)
+		}
 
 		menu.addItem(.separator())
 		if config.dictation.isEnabled {
@@ -527,6 +582,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	@objc private func openSettings() { session?.settings.show() }
 
 	@MainActor @objc private func openThreads() { session?.threads.show() }
+	@MainActor @objc private func openUpdates() { session?.threads.show(updates: true) }
+	@objc private func readUpdates() { session?.controller.readUpdates() }
 
 	@objc private func openOnboarding() {
 		let config = session?.settings.model.config

@@ -4,7 +4,10 @@ import Foundation
 enum Constants {
 	// MARK: Files (~/.bol)
 
-	static let bolDirectory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".bol")
+	/// Scripted tests set BOL_HOME to run a sandboxed copy with its own ~/.bol (NSHomeDirectory ignores $HOME).
+	static let bolDirectory = URL(
+		fileURLWithPath: ProcessInfo.processInfo.environment["BOL_HOME"] ?? NSHomeDirectory()
+	).appendingPathComponent(".bol")
 	static let configFile = bolDirectory.appendingPathComponent("config.json")
 	static let logFile = bolDirectory.appendingPathComponent("bol.log")
 	static let memoryDirectory = bolDirectory.appendingPathComponent("memory")
@@ -19,6 +22,8 @@ enum Constants {
 	static let tasksFile = bolDirectory.appendingPathComponent("tasks.jsonl")
 	/// The brain's current foreground session id.
 	static let sessionFile = bolDirectory.appendingPathComponent("session_id")
+	/// Task results waiting to be heard or read, one JSON line per change (see InboxStore).
+	static let inboxFile = bolDirectory.appendingPathComponent("inbox.jsonl")
 	/// Recent dictations (a week's worth), one JSON line each.
 	static let dictationsFile = bolDirectory.appendingPathComponent("dictations.jsonl")
 	/// Bol's own copy of every conversation (the brain mirrors each transcript here), kept whatever Claude Code
@@ -29,6 +34,8 @@ enum Constants {
 	/// Where Claude Code keeps session transcripts, one folder per working directory.
 	static let claudeProjectsDirectory = URL(fileURLWithPath: NSHomeDirectory())
 		.appendingPathComponent(".claude/projects")
+	/// The Claude accounts the brain switches between when one hits a usage limit (written by the brain).
+	static let claudeAccountsFile = bolDirectory.appendingPathComponent("claude-accounts.json")
 
 	// MARK: Threads
 
@@ -41,6 +48,10 @@ enum Constants {
 
 	/// Dev-only hooks (demo recordings, HUD previews): `defaults write <bundle id> BolDevHooks -bool true`.
 	static let devHooksDefaultsKey = "BolDevHooks"
+	/// Dev-only (with BolDevHooks): replies take as long as the speech would, but make no sound.
+	static let devFakeSpeechDefaultsKey = "BolDevFakeSpeech"
+	/// Dev-only: scales how long that stand-in speech lasts (0.2 = five times faster).
+	static let devFakeSpeechScaleDefaultsKey = "BolDevFakeSpeechScale"
 	static let sayNotification = Notification.Name("com.agentbol.bol.say")
 	static let previewHUDNotification = Notification.Name("com.agentbol.bol.previewHUD")
 	/// Dev-only: run a menu action by name (stop, newConversation, sendToBackground, stopBackground, state, permissions…).
@@ -71,6 +82,9 @@ enum Constants {
 	static let manualNoSpeechTimeout = 20.0
 	/// Longest single utterance before it is sent anyway, if Enter never comes.
 	static let maxUtteranceSeconds = 600.0
+	/// Speech heard while you type in the voice bar waits until you've stopped typing for this long, then
+	/// joins the end of the text (so words never land in the middle of what you're typing).
+	static let typingPauseSeconds = 1.2
 	/// A dictation shows its bar and lowers other apps only once the key is held this long.
 	static let dictationRevealSeconds = 0.2
 	/// Batch transcribers have no live text, so this mic level counts as speech.
@@ -78,6 +92,20 @@ enum Constants {
 	/// The speaker's audio engine pauses once it has been silent this long, so an idle Bol holds no output
 	/// device open (a reply right after another reuses the running engine).
 	static let speakerIdleSeconds = 3.0
+
+	// MARK: Results inbox (seconds)
+
+	/// Unread items younger than this are announced when Bol starts ("You have 2 updates from before").
+	static let launchAnnounceSeconds: TimeInterval = 24 * 3600
+
+	/// How often the drain re-checks, so a missed state change can't strand an unread result.
+	static let drainWatchdogSeconds = 1.0
+	/// A second Esc within this long of the first holds the whole queue.
+	static let holdEscSeconds = 2.0
+	/// Pause between one queued item and the next.
+	static let interItemPauseSeconds = 0.7
+	/// Pause after Stop, so "Stopped" is seen before the queue goes on.
+	static let stopPauseSeconds = 1.2
 
 	// MARK: Brain
 

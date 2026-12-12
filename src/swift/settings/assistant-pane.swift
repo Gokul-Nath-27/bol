@@ -288,31 +288,40 @@ struct HealthCard: View {
 	}
 }
 
-/// Claude plan usage (same numbers as Claude Code's /usage).
+/// Claude plan usage (same numbers as Claude Code's /usage): one card, or one per account when several are set up.
 struct UsageCard: View {
 	@ObservedObject var model: SettingsModel
 	private let refresh = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
 	var body: some View {
-		SettingsGroup(title: "Plan usage", trailing: AnyView(trailing)) {
-			if model.usage.isEmpty {
-				SettingsRow(model.usageError == nil ? "Loading usage…" : "Usage unavailable", icon: "chart.bar") {
-					if model.isLoadingUsage {
-						ProgressView().controlSize(.small)
-					} else if let e = model.usageError {
-						Text(e).font(UI.caption).foregroundStyle(.secondary)
+		VStack(alignment: .leading, spacing: 22) {
+			if model.accountUsages.isEmpty {
+				SettingsGroup(title: "Plan usage", trailing: AnyView(controls(showsLink: true))) {
+					if model.usage.isEmpty {
+						SettingsRow(model.usageError == nil ? "Loading usage…" : "Usage unavailable", icon: "chart.bar")
+						{
+							if model.isLoadingUsage {
+								ProgressView().controlSize(.small)
+							} else if let e = model.usageError {
+								Text(e).font(UI.caption).foregroundStyle(.secondary)
+							}
+						}
+					}
+					ForEach(model.usage) { limit in
+						UsageRow(limit: limit)
 					}
 				}
-			}
-			ForEach(model.usage) { limit in
-				UsageRow(limit: limit)
+			} else {
+				ForEach(Array(model.accountUsages.enumerated()), id: \.element.id) { index, account in
+					AccountUsageCard(account: account, controls: AnyView(controls(showsLink: index == 0)))
+				}
 			}
 		}
 		.onAppear { model.loadUsage() }
 		.onReceive(refresh) { _ in model.loadUsage() }
 	}
 
-	private var trailing: some View {
+	private func controls(showsLink: Bool) -> some View {
 		HStack(spacing: 8) {
 			if let t = model.usageUpdatedAt {
 				TimelineView(.periodic(from: t, by: 30)) { ctx in
@@ -322,8 +331,10 @@ struct UsageCard: View {
 			IconButton(symbol: "arrow.clockwise", help: "Refresh", isSpinning: model.isLoadingUsage) {
 				model.loadUsage()
 			}
-			IconButton(symbol: "arrow.up.forward.square", help: "Open usage on claude.ai") {
-				NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!)
+			if showsLink {
+				IconButton(symbol: "arrow.up.forward.square", help: "Open usage on claude.ai") {
+					NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!)
+				}
 			}
 		}
 	}
@@ -334,8 +345,51 @@ struct UsageCard: View {
 	}
 }
 
+/// One account's usage: its name with Primary / Active tags, then its limits, a limit-reached note or why
+/// the usage is unavailable.
+struct AccountUsageCard: View {
+	let account: AccountUsage
+	let controls: AnyView
+
+	var body: some View {
+		SettingsGroup(title: "Plan usage · \(account.title)", trailing: AnyView(tagsAndControls)) {
+			if let text = account.limitText() {
+				SettingsRow(text, icon: "exclamationmark.circle") { EmptyView() }
+			}
+			if let reason = account.unavailableReason {
+				SettingsRow("Usage unavailable", icon: "chart.bar") {
+					Text(reason).font(UI.caption).foregroundStyle(.secondary)
+				}
+			}
+			ForEach(account.limits) { limit in
+				UsageRow(limit: limit, showsActive: false)
+			}
+		}
+	}
+
+	private var tagsAndControls: some View {
+		HStack(spacing: 8) {
+			if account.isPrimary { UsageTag(text: "Primary") }
+			if account.isActive { UsageTag(text: "Active") }
+			controls
+		}
+	}
+}
+
+struct UsageTag: View {
+	let text: String
+
+	var body: some View {
+		Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+			.padding(.horizontal, 5).padding(.vertical, 1)
+			.background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
+	}
+}
+
 struct UsageRow: View {
 	let limit: PlanLimit
+	/// The API's own per-limit active flag; with several accounts the card tags the account instead.
+	var showsActive = true
 	@State private var shown: Double = 0
 
 	private var tint: Color {
@@ -350,11 +404,7 @@ struct UsageRow: View {
 		VStack(alignment: .leading, spacing: 8) {
 			HStack(alignment: .firstTextBaseline) {
 				Text(limit.title).font(UI.body)
-				if limit.isActive {
-					Text("Active").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-						.padding(.horizontal, 5).padding(.vertical, 1)
-						.background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-				}
+				if showsActive, limit.isActive { UsageTag(text: "Active") }
 				Spacer()
 				Text("\(Int(limit.percent.rounded()))% used").font(UI.body.monospacedDigit())
 					.foregroundStyle(limit.percent >= 75 ? tint : .secondary)

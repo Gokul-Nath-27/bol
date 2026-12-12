@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The Claude Code subscription login, read from the login keychain (the same credential
@@ -79,6 +80,45 @@ enum ClaudeAuth {
 		if let token = await validToken(marginSeconds: refreshMarginSeconds) { return token }
 		await store.refreshLogin(isUserAction: isUserAction)
 		return await validToken(marginSeconds: 0)
+	}
+
+	/// What reading one account's login (without touching it) found.
+	enum StoredToken: Equatable {
+		case token(String)
+		case missing
+		case expired
+	}
+
+	/// The access token of the Claude Code login in `configDir`, strictly read-only: no refresh, no write, no
+	/// cache. Claude Code keeps it in the keychain under "Claude Code-credentials", plus "-" and the first 8
+	/// hex digits of the SHA-256 of the folder's path when the folder isn't the default ~/.claude; older
+	/// installs keep a .credentials.json in the folder instead.
+	static func storedToken(configDir: String) async -> StoredToken {
+		let path = (configDir as NSString).expandingTildeInPath
+		let result = await Shell.run(
+			executable: securityTool,
+			arguments: ["find-generic-password", "-s", keychainService(configDir: path), "-w"], timeoutSeconds: 10)
+		var json = result.isSuccess ? result.output : nil
+		if json == nil {
+			json = (try? String(contentsOfFile: path + "/.credentials.json", encoding: .utf8))
+		}
+		guard let data = json?.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+			let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+			let oauth = object["claudeAiOauth"] as? [String: Any],
+			let token = oauth["accessToken"] as? String
+		else { return .missing }
+		let expiresAtMs = (oauth["expiresAt"] as? NSNumber)?.doubleValue ?? 0
+		let expiresAt = Date(timeIntervalSince1970: expiresAtMs / 1000)
+		return expiresAt.timeIntervalSinceNow > 0 ? .token(token) : .expired
+	}
+
+	/// The keychain service Claude Code stores the login of the (already expanded) `configDir` under.
+	static func keychainService(configDir: String) -> String {
+		let trimmed = configDir.count > 1 && configDir.hasSuffix("/") ? String(configDir.dropLast()) : configDir
+		let defaultDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").path
+		if trimmed == defaultDir { return keychainService }
+		let digest = SHA256.hash(data: Data(trimmed.utf8)).map { String(format: "%02x", $0) }.joined()
+		return "\(keychainService)-\(digest.prefix(8))"
 	}
 
 	/// The signed-in account, or nil when Claude Code has no stored login.
