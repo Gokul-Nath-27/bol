@@ -259,6 +259,13 @@ enum SpeechToTextOutage {
 	}
 
 	private func checkPlanUsage() async -> Status {
+		// Several accounts: usage is fine while any account's can be read; one that can't is shown on its own card.
+		if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
+			let all = await PlanUsage.fetchAll(accounts: accounts)
+			if all.contains(where: { $0.unavailableReason == nil }) { return .ok("Available") }
+			let reasons = all.map { "\($0.title): \($0.unavailableReason ?? "unavailable")" }.joined(separator: ". ")
+			return .problem(ServiceProblem(title: "Usage unavailable", detail: reasons))
+		}
 		do {
 			_ = try await PlanUsage.fetch()
 			return .ok("Available")
