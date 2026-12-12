@@ -239,6 +239,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			case "sendToBackground": controller.sendToBackground()
 			case "stopBackground": controller.stopTasks()
 			case "state": Log.info(message: "dev state: \(controller.debugDescription)")
+			case "injectResult":
+				let info = note.userInfo ?? [:]
+				controller.devDeliver(
+					name: info["name"] as? String ?? "Dev task", text: info["text"] as? String ?? "Done.",
+					isError: info["isError"] as? Bool ?? false, id: info["id"] as? String)
+			case "foregroundReply":
+				controller.devForegroundReply(text: note.userInfo?["text"] as? String ?? "Here you go.")
+			case "inbox": controller.devLogInbox()
+			case "escape", "talk", "dictateStart", "dictateEnd", "type", "restartBrain", "silent":
+				controller.devPerform(action: note.userInfo?["action"] as? String ?? "", info: note.userInfo ?? [:])
 			case "requestAccessibility": MacPermission.accessibility.request()
 			case "requestScreenRecording": MacPermission.screenRecording.request()
 			case "requestSystemAudio": MacPermission.systemAudio.request()

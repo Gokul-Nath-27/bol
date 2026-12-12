@@ -101,16 +101,12 @@ final class Controller {
 			updateMic()
 			updateDucking()
 			onStateChange?()
-			if state == .idle, !deferredBackground.isEmpty {
-				DispatchQueue.main.async { [weak self] in self?.showDeferredBackground() }
+			if state == .idle, !unreadItems.isEmpty {
+				DispatchQueue.main.async { [weak self] in self?.drain(source: "state") }
 			}
 		}
 	}
 
-	/// Something Bol brings back once you're free: a reply or a task's result.
-	private enum BackgroundEvent {
-		case result(prompt: String, text: String, isError: Bool)
-	}
 	private(set) var lastReply = ""
 	/// The last reply as Claude wrote it (with its paragraphs and lists), for the voice bar.
 	private var lastReplyText = ""
@@ -129,8 +125,19 @@ final class Controller {
 	private var isThreadShown = false
 	/// Numbers each request sent to the brain; an `idle` for an older one is stale.
 	private var requestSeq = 0
-	/// Background results and questions that arrived mid-conversation, shown once Bol is free.
-	private var deferredBackground: [BackgroundEvent] = []
+	/// Background results and questions that arrived mid-conversation, spoken once Bol is free (see `drain`).
+	private var inbox: [InboxItem] = []
+	/// You pressed Esc twice in a row: the queue waits until you ask for it.
+	private var isQueueHeld = false
+	/// No new item starts before this (a pause between items, or after Stop).
+	private var drainPausedUntil = Date.distantPast
+	/// When Esc last skipped something being spoken.
+	private var lastSkipAt = Date.distantPast
+	/// The item being read aloud right now, and when it started.
+	private var speakingItemId: String?
+	private var speakingStartedAt = Date()
+	/// Re-runs the drain every second, so an item can't wait on a state change that never comes.
+	private var drainWatchdog: Timer?
 	private var listening: Listening?
 	private var speech: Speech?
 	private var hasStarted = false
@@ -197,6 +204,7 @@ final class Controller {
 
 		// The brain doesn't need the mic: start it now rather than after a permission prompt is answered.
 		brain.start()
+		startDrainWatchdog()
 		goIdle()
 		Log.info(message: "bol: ready")
 		AVCaptureDevice.requestAccess(for: .audio) { isGranted in
@@ -232,19 +240,21 @@ final class Controller {
 		pendingFiles = []
 		hud.model.attachments = []
 		computer.cancel()
-		stopSpeaking()
+		stopSpeaking(as: .skipped)
 		if case .listening = state { abortListening() }
 		if brainTask == .working {
 			brainTask = .cancelled
 			brain.interrupt()
 		}
 		hud.notice(title: "Stopped", icon: "stop.fill", hideAfter: 1.0)
+		drainPausedUntil = Date().addingTimeInterval(Constants.stopPauseSeconds)
 		goIdle(lingerSeconds: 1.0)
+		scheduleDrain(after: Constants.stopPauseSeconds)
 	}
 
 	/// One line for logs and scripted tests.
 	var debugDescription: String {
-		"state=\(state) task=\(brainTask) shown=\(isThreadShown) tasks=\(tasks.count) deferred=\(deferredBackground.count) listening=\(listening != nil) speech=\(speech != nil) mic=\(audio.isRunning)"
+		"state=\(state) task=\(brainTask) shown=\(isThreadShown) tasks=\(tasks.count) unread=\(unreadItems.count) held=\(isQueueHeld) listening=\(listening != nil) speech=\(speech != nil) mic=\(audio.isRunning)"
 	}
 
 	/// The request on screen can be moved out of sight.
@@ -272,7 +282,6 @@ final class Controller {
 		for (job, _) in tasks { brain.stop(task: job) }
 		let count = tasks.count
 		tasks.removeAll()
-		deferredBackground.removeAll()
 		onStateChange?()
 		hud.notice(title: count == 1 ? "Task stopped" : "\(count) tasks stopped", icon: "stop.fill", hideAfter: 1.6)
 	}
@@ -612,22 +621,63 @@ final class Controller {
 		finishListening()
 	}
 
-	/// Esc while Bol talks silences it and leaves the reply on screen; Esc again closes it.
-	/// While it listens or works, Esc stops everything.
+	/// Esc skips only what it is aimed at, and never touches the results waiting in the inbox:
+	/// - speaking: skips this item (the queue goes on after a short pause); a second Esc within 2 s holds the queue.
+	/// - listening (a request or a follow-up): closes that window only; the brain request and the queue carry on.
+	/// - thinking: cancels the request you're watching; tasks are never touched (only "stop" by voice stops them).
+	/// - otherwise it closes the bar; unread items stay.
 	private func escapePressed() {
+		let now = Date()
+		let isSecondEsc = now.timeIntervalSince(lastSkipAt) < Constants.holdEscSeconds
 		switch state {
 		case .speaking:
-			stopSpeaking()
+			lastSkipAt = now
+			if isSecondEsc, !unreadItems.isEmpty || speakingItemId != nil {
+				holdQueue()
+				return
+			}
+			stopSpeaking(as: .skipped)
 			hud.replied(reply: lastReplyText, prompt: lastPrompt, hideAfter: readingSeconds(text: lastReply) + 2)
+			drainPausedUntil = now.addingTimeInterval(Constants.interItemPauseSeconds)
 			goIdle()
+			scheduleDrain(after: Constants.interItemPauseSeconds)
 		case .listening(.dictation):
 			abortListening()  // only the dictation: a task Bol is working on carries on
 			endDictation()
-		case .listening, .thinking:
+		case .listening(let mode):
+			Log.info(message: "esc: closed the \(mode) window only")
+			abortListening()
+			pendingFiles = []
+			hud.model.attachments = []
+			if mode == .followUp {
+				hud.replied(reply: lastReplyText, prompt: lastPrompt, hideAfter: 1.0)
+			}
+			goIdle(lingerSeconds: 0.2)
+			drain(source: "esc")
+		case .thinking:
 			stopEverything()
 		case .starting, .idle:
-			hud.hide()
+			if isSecondEsc, !unreadItems.isEmpty {
+				holdQueue()
+			} else {
+				hud.hide()
+			}
 		}
+	}
+
+	/// The queue waits until you ask for it ("what did I miss", the badge's Play).
+	private func holdQueue() {
+		stopSpeaking(as: .interrupted)
+		if let i = inbox.firstIndex(where: { $0.state == .speaking }) { inbox[i].state = .unread }
+		isQueueHeld = true
+		let count = unreadItems.count
+		Log.info(message: "inbox: held, \(count) unread")
+		hud.notice(
+			title: count == 1 ? "Holding 1 update" : "Holding \(count) updates",
+			detail: "Say \"what did I miss\" to hear it",
+			icon: "tray.full", hideAfter: 2.5)
+		goIdle(lingerSeconds: 2.5)
+		onStateChange?()
 	}
 
 	// MARK: Microphone lifecycle
@@ -897,7 +947,7 @@ final class Controller {
 			// It stays listed until the brain says it's done (a follow-up may be queued).
 			guard let name = tasks.first(where: { $0.job == job })?.name else { return }  // stopped
 			Log.info(message: "task reply\(isError ? " (error)" : "") [\(name)]: \(text)")
-			deliver(background: .result(prompt: name, text: text, isError: isError))
+			enqueue(name: name, text: text, isError: isError, taskId: job)
 			onStateChange?()
 		case .skills(let skills):
 			Log.info(message: "skills: \(skills.map(\.name).joined(separator: ", "))")
@@ -956,7 +1006,6 @@ final class Controller {
 			if state == .thinking { goIdle() }
 			guard !tasks.isEmpty else { return }
 			tasks.removeAll()
-			deferredBackground.removeAll()
 			onStateChange?()
 			hud.error(title: "Tasks stopped", detail: "Bol's brain restarted, so they didn't finish.")
 		case .tool(let name, let summary, nil):
@@ -980,11 +1029,11 @@ final class Controller {
 			}
 			if case .listening = state {
 				// You're talking or dictating: it waits until you're done.
-				deliver(background: .result(prompt: lastPrompt, text: text, isError: isError))
+				enqueue(name: lastPrompt, text: text, isError: isError)
 				return
 			}
 			if !isThreadShown {
-				deliver(background: .result(prompt: lastPrompt, text: text, isError: isError))
+				enqueue(name: lastPrompt, text: text, isError: isError)
 				return
 			}
 			if config.isSilentMode {
@@ -993,6 +1042,52 @@ final class Controller {
 				speak(text: text, then: config.isFollowUpEnabled ? .followUp : nil)
 			}
 		}
+	}
+
+	// MARK: Dev hooks (scripted tests)
+
+	/// Dev-only: hand over a task result as if the brain had sent it, whatever the voice loop is doing.
+	func devDeliver(name: String, text: String, isError: Bool, id: String?) {
+		let job = "dev-" + name
+		if !tasks.contains(where: { $0.job == job }) { tasks.append((job, name)) }
+		enqueue(name: name, text: text, isError: isError, taskId: job, id: id ?? UUID().uuidString)
+	}
+
+	/// Dev-only: the reply to a request you are watching, as if the brain had just answered it.
+	func devForegroundReply(text: String) {
+		lastPrompt = "dev request"
+		brainTask = .working
+		isThreadShown = true
+		state = .thinking
+		handleBrain(event: .result(text: text, isError: false, job: nil, isDelegated: false))
+	}
+
+	/// Dev-only: the actions a person would take, by name.
+	func devPerform(action: String, info: [AnyHashable: Any]) {
+		switch action {
+		case "escape": escapePressed()
+		case "talk": talkNow()
+		case "dictateStart": handleDictation(output: .start)
+		case "dictateEnd": handleDictation(output: .discard)
+		case "type": inputEdited(text: info["text"] as? String ?? "typed")
+		case "restartBrain": handleBrain(event: .restarted)
+		case "silent":
+			var changed = config
+			changed.isSilentMode = info["on"] as? Bool ?? true
+			reloadConfig(config: changed)
+		default: Log.info(message: "dev: unknown inbox action \(action)")
+		}
+	}
+
+	/// Dev-only: every inbox item, one log line each.
+	func devLogInbox() {
+		for item in inbox {
+			Log.info(
+				message:
+					"dev inbox: \(item.id) [\(item.name)] \(item.state) error=\(item.isError) replay=\(item.needsReplay) heardMs=\(item.heardMs)"
+			)
+		}
+		Log.info(message: "dev inbox: \(inbox.count) item(s), \(unreadItems.count) unread, \(debugDescription)")
 	}
 
 	// MARK: Background jobs
@@ -1005,39 +1100,140 @@ final class Controller {
 		hud.notice(title: "Using computer, stand by", detail: detail, icon: "cursorarrow.click.2", hideAfter: 10)
 	}
 
-	/// Shows a background result now, or once Bol isn't listening or speaking.
-	private func deliver(background event: BackgroundEvent) {
-		deferredBackground.append(event)
-		if state == .idle { showDeferredBackground() }
+	/// A background result or reply has arrived: it is kept, then spoken as soon as Bol is free (see `drain`).
+	/// `name` is the task, or the request a reply answers.
+	func enqueue(name: String, text: String, isError: Bool, taskId: String? = nil, id: String = UUID().uuidString) {
+		let item = InboxItem(id: id, taskId: taskId, name: name, text: text, isError: isError)
+		inbox.append(item)
+		Log.info(
+			message:
+				"inbox: + \(item.id) [\(name)]\(isError ? " error" : "") unread=\(unreadItems.count) voice=\(state)")
+		onStateChange?()
+		drain(source: "arrived")
 	}
 
-	private func showDeferredBackground() {
-		guard state == .idle, listening == nil, !deferredBackground.isEmpty else { return }
-		switch deferredBackground.removeFirst() {
-		case .result(let prompt, let text, let isError):
-			if isError {
-				hud.error(title: "Didn't work out", detail: "\(prompt): \(text)")
-			} else if !config.isSilentMode {
-				// Spoken like any reply; the next one waits until Bol is free again.
-				lastPrompt = prompt
-				speak(text: text, then: config.isFollowUpEnabled ? .followUp : nil)
-				return
-			} else {
-				NSSound(named: "Glass")?.play()
-				let reply = SpeechText.cleaned(text: text)
-				lastReply = reply
-				lastReplyText = text
-				hud.replied(
-					reply: text, prompt: prompt,
-					hideAfter: readingSeconds(text: reply) + 2)
-			}
-			// Several finished at once: show the next after this one has been read.
-			if !deferredBackground.isEmpty {
-				DispatchQueue.main.asyncAfter(deadline: .now() + readingSeconds(text: text) + 2.5) { [weak self] in
-					self?.showDeferredBackground()
-				}
+	/// Unread items, in the order they will be told.
+	var unreadItems: [InboxItem] { InboxItem.unread(in: inbox) }
+
+	private func drainContext() -> DrainContext {
+		let voice: DrainVoice
+		switch state {
+		case .starting: voice = .starting
+		case .idle: voice = listening == nil ? .idle : .listening
+		case .listening(.dictation): voice = .dictating
+		case .listening: voice = .listening
+		case .thinking: voice = .thinking
+		case .speaking: voice = .speaking
+		}
+		return DrainContext(
+			voice: voice, isTyping: hud.isTakingKeys, isHeld: isQueueHeld, isSilent: config.isSilentMode,
+			now: Date(), pausedUntil: drainPausedUntil)
+	}
+
+	/// Starts the next unread item if Bol is free. Run on every state change and by the watchdog.
+	private func drain(source: String) {
+		guard hasStarted else { return }
+		// An item marked as speaking with nothing playing would wait forever: it goes back in the queue.
+		if speech == nil {
+			for i in inbox.indices where inbox[i].state == .speaking {
+				Log.info(message: "inbox: \(inbox[i].id) was speaking with no speech: back to unread")
+				inbox[i].state = .unread
 			}
 		}
+		switch drainDecision(context: drainContext(), queue: inbox) {
+		case .wait:
+			return
+		case .speak(let id):
+			if source == "watchdog" { Log.info(message: "inbox: watchdog started \(id): a state change was missed") }
+			speakItem(id: id)
+		case .showSilently(let id):
+			showSilently(item: id)
+		}
+	}
+
+	/// Runs the drain once the pause is over.
+	private func scheduleDrain(after seconds: TimeInterval) {
+		DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in self?.drain(source: "pause") }
+	}
+
+	private func startDrainWatchdog() {
+		drainWatchdog?.invalidate()
+		drainWatchdog = Timer.scheduledTimer(withTimeInterval: Constants.drainWatchdogSeconds, repeats: true) {
+			[weak self] _ in
+			self?.drain(source: "watchdog")
+		}
+	}
+
+	private func index(of id: String) -> Int? { inbox.firstIndex { $0.id == id } }
+
+	private func speakItem(id: String) {
+		guard let i = index(of: id) else { return }
+		let item = inbox[i]
+		inbox[i].state = .speaking
+		Log.info(message: "inbox: speak \(id) [\(item.name)] unread=\(unreadItems.count)")
+		lastPrompt = item.name
+		speak(
+			text: InboxSpeech.spokenText(item: item), display: item.text, item: id,
+			then: config.isFollowUpEnabled ? .followUp : nil)
+	}
+
+	/// Silent mode: the result is shown, never spoken.
+	private func showSilently(item id: String) {
+		guard let i = index(of: id) else { return }
+		let item = inbox[i]
+		inbox[i].state = .heard
+		Log.info(message: "inbox: shown silently \(id) [\(item.name)]")
+		NSSound(named: "Glass")?.play()
+		let reply = SpeechText.cleaned(text: item.text)
+		lastReply = reply
+		lastReplyText = item.text
+		hud.replied(reply: item.text, prompt: item.name, hideAfter: readingSeconds(text: reply) + 2)
+		onStateChange?()
+		// Several finished at once: show the next after this one has been read.
+		drainPausedUntil = Date().addingTimeInterval(readingSeconds(text: item.text) + 2.5)
+		scheduleDrain(after: readingSeconds(text: item.text) + 2.5)
+	}
+
+	/// What happened to the item that was being read aloud.
+	private enum SpeechOutcome {
+		/// It played to the end.
+		case finished
+		/// Esc: this one is passed over, and kept in the history.
+		case skipped
+		/// You started talking over it.
+		case interrupted
+	}
+
+	private func endSpeakingItem(_ outcome: SpeechOutcome) {
+		guard let id = speakingItemId else { return }
+		speakingItemId = nil
+		guard let i = index(of: id) else { return }
+		let heardMs = Int(Date().timeIntervalSince(speakingStartedAt) * 1000)
+		switch outcome {
+		case .finished:
+			inbox[i].state = .heard
+		case .skipped:
+			inbox[i].state = .skipped
+			inbox[i].heardMs = heardMs
+		case .interrupted:
+			let totalMs = Int(InboxSpeech.estimatedSeconds(text: InboxSpeech.spokenText(item: inbox[i])) * 1000)
+			inbox[i].state = InboxSpeech.outcome(afterBargeInHeardMs: heardMs, totalMs: totalMs)
+			inbox[i].heardMs = heardMs
+			inbox[i].needsReplay = inbox[i].state == .unread
+		}
+		Log.info(message: "inbox: \(inbox[i].id) -> \(inbox[i].state) (\(outcome)) unread=\(unreadItems.count)")
+		onStateChange?()
+	}
+
+	/// The next item would start now if Bol were idle: it is the next thing you'll hear, so a follow-up
+	/// window would only talk over the queue.
+	private var hasQueuedSpeech: Bool {
+		var context = drainContext()
+		context.voice = .idle
+		context.isTyping = false
+		context.pausedUntil = .distantPast
+		if case .speak = drainDecision(context: context, queue: inbox) { return true }
+		return false
 	}
 
 	// MARK: Dictation
@@ -1065,7 +1261,7 @@ final class Controller {
 				endDictation()
 			} else {
 				goIdle(lingerSeconds: 0)  // never shown: whatever the bar shows stays
-				showDeferredBackground()
+				drain(source: "dictation ended")
 			}
 		}
 	}
@@ -1123,7 +1319,7 @@ final class Controller {
 		if state == .thinking {
 			hud.thinking(prompt: lastPrompt)
 		}
-		showDeferredBackground()
+		drain(source: "dictation ended")
 	}
 
 	private func applyDictation(settings: DictationSettings) {
@@ -1137,21 +1333,34 @@ final class Controller {
 
 	// MARK: Speaking
 
-	private func speak(text: String, then requested: ListenMode?) {
+	/// `display` is what the bar shows when it differs from what is said (an error's full text).
+	private func speak(text: String, display: String? = nil, item id: String? = nil, then requested: ListenMode?) {
 		// No mic connected: listening for a follow-up would only replace the reply with an error.
 		let next = requested == .followUp && !AudioCapture.hasInputDevice ? nil : requested
 		stopSpeaking()
 		let current = Speech()
 		speech = current
+		speakingItemId = id
+		speakingStartedAt = Date()
 		state = .speaking(then: next)
 		lastReply = SpeechText.cleaned(text: text)
-		lastReplyText = text
+		lastReplyText = display ?? text
 		hud.speaking(reply: lastReplyText, prompt: lastPrompt)
-		speaker.speak(text: text, config: config) { [weak self, weak current] in
+		play(text: text) { [weak self, weak current] in
 			guard let self, let current, current === self.speech else { return }
-			self.stopSpeaking()
-			if let next {
+			let finishedItem = self.speakingItemId.flatMap { id in self.inbox.first { $0.id == id } }
+			self.stopSpeaking(as: .finished)
+			if self.hasQueuedSpeech {
+				// More is waiting: no follow-up window (it would talk over the queue). The next item comes after
+				// a short pause; a follow-up opens only after the last one.
+				self.drainPausedUntil = Date().addingTimeInterval(Constants.interItemPauseSeconds)
+				self.goIdle(lingerSeconds: Constants.interItemPauseSeconds)
+				self.scheduleDrain(after: Constants.interItemPauseSeconds)
+			} else if let next {
 				self.beginListening(mode: next)
+			} else if let finishedItem, finishedItem.isError {
+				self.hud.error(title: "Didn't work out", detail: "\(finishedItem.name): \(finishedItem.text)")
+				self.goIdle(lingerSeconds: 8)
 			} else {
 				let linger = self.readingSeconds(text: self.lastReply)
 				self.hud.replied(reply: self.lastReplyText, prompt: self.lastPrompt, hideAfter: linger)
@@ -1160,7 +1369,35 @@ final class Controller {
 		}
 	}
 
-	private func stopSpeaking() {
+	/// Reads `text` aloud. Dev hooks can swap in a silent stand-in that takes as long as the speech would,
+	/// so scripted tests run without audio (defaults BolDevFakeSpeech).
+	private func play(text: String, completion: @escaping () -> Void) {
+		guard Self.isSpeechFaked else {
+			speaker.speak(text: text, config: config, completion: completion)
+			return
+		}
+		let seconds = min(InboxSpeech.estimatedSeconds(text: SpeechText.cleaned(text: text)), 30) * Self.fakeSpeechScale
+		fakeSpeech?.cancel()
+		let work = DispatchWorkItem(block: completion)
+		fakeSpeech = work
+		DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+	}
+
+	private var fakeSpeech: DispatchWorkItem?
+	private static var isSpeechFaked: Bool {
+		UserDefaults.standard.bool(forKey: Constants.devHooksDefaultsKey)
+			&& UserDefaults.standard.bool(forKey: Constants.devFakeSpeechDefaultsKey)
+	}
+	private static var fakeSpeechScale: Double {
+		let scale = UserDefaults.standard.double(forKey: Constants.devFakeSpeechScaleDefaultsKey)
+		return scale > 0 ? scale : 1
+	}
+
+	/// Silences the speaker. `outcome` is what that means for the inbox item being read, if any.
+	private func stopSpeaking(as outcome: SpeechOutcome = .interrupted) {
+		endSpeakingItem(outcome)
+		fakeSpeech?.cancel()
+		fakeSpeech = nil
 		guard speech != nil else { return }
 		speech = nil  // first, so the speaker's completion for it is ignored
 		speaker.stop()
