@@ -58,6 +58,11 @@ struct AccountUsage: Identifiable, Equatable {
 		}
 	}
 
+	/// The account Bol is running on first, the rest below it in their configured order.
+	static func activeFirst(_ usages: [AccountUsage]) -> [AccountUsage] {
+		usages.filter(\.isActive) + usages.filter { !$0.isActive }
+	}
+
 	/// "Work", "Personal".
 	var title: String { name.prefix(1).uppercased() + name.dropFirst() }
 
@@ -116,7 +121,7 @@ enum PlanUsage {
 			}
 			var all: [(Int, AccountUsage)] = []
 			for await item in group { all.append(item) }
-			return all.sorted { $0.0 < $1.0 }.map(\.1)
+			return AccountUsage.activeFirst(all.sorted { $0.0 < $1.0 }.map(\.1))
 		}
 	}
 
