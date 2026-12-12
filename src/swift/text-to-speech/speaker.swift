@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 
 /// Plays what the active text-to-speech provider streams. Any cloud failure falls back to the
 /// macOS voice for whatever is still unspoken, so Bol never goes silent. Main thread only.
@@ -153,5 +154,26 @@ final class Speaker {
 	private func finishIfDrained(utterance current: Utterance) {
 		guard current === utterance, current.isStreamFinished, current.scheduledBufferCount <= 0 else { return }
 		stop()
+	}
+}
+
+/// The short sounds around queued results: a soft chime before each item, a lower one before an error, and one
+/// when Bol starts with updates waiting. Quiet when Bol is silent (the caller decides); never over speech.
+enum Earcon {
+	case item
+	case error
+	case launch
+
+	/// macOS system sounds, so there is nothing to bundle.
+	var soundName: String {
+		switch self {
+		case .item: return "Tink"
+		case .error: return "Basso"
+		case .launch: return "Glass"
+		}
+	}
+
+	func play() {
+		NSSound(named: soundName)?.play()
 	}
 }
