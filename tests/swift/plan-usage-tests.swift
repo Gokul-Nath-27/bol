@@ -62,4 +62,11 @@ import Testing
 			ClaudeAuth.keychainService(configDir: "/Users/gokul/.claude-account2/")
 				== "Claude Code-credentials-d26c7d48")
 	}
+
+	@Test func putsTheActiveAccountFirstWhicheverItIs() throws {
+		let claude = try accounts()
+		let usages = claude.accounts.map { AccountUsage(account: $0, in: claude, result: .success([])) }
+		#expect(AccountUsage.activeFirst(usages).map(\.name) == ["personal", "work"])
+		#expect(AccountUsage.activeFirst(usages.reversed()).map(\.name) == ["personal", "work"])
+	}
 }
