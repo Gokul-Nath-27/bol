@@ -3,6 +3,7 @@
 // (see tasks.ts), each running on its own and messageable later.
 
 import { query, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import {
@@ -727,7 +728,14 @@ class Conversation {
 		this.unanswered = Math.max(0, this.unanswered - 1)
 		const isDelegated = this.hasDelegated
 		this.hasDelegated = false
-		this.emit({ type: 'result', text, isError, ...(isDelegated ? { isDelegated: true } : {}) })
+		// `resultId` is unique to this result: the app saves it in its inbox, and a replayed event is ignored.
+		this.emit({
+			type: 'result',
+			text,
+			isError,
+			resultId: randomUUID(),
+			...(isDelegated ? { isDelegated: true } : {}),
+		})
 		if (this.job == null) {
 			this.armIdleCompact()
 

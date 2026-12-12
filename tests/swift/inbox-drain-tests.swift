@@ -106,3 +106,17 @@ import Testing
 		#expect(InboxSpeech.firstClause(text: "No stop here") == "No stop here")
 	}
 }
+
+@Suite struct InboxAnnouncedTests {
+	@Test func announcedItemsWaitUntilAsked() {
+		let queue = [
+			InboxItem(id: "old", taskId: "t", name: "A", text: "x"),
+			InboxItem(id: "new", taskId: "u", name: "B", text: "y"),
+		]
+		var context = DrainContext(voice: .idle)
+		context.announced = ["old"]
+		#expect(drainDecision(context: context, queue: queue) == .speak(id: "new"))
+		context.announced = ["old", "new"]
+		#expect(drainDecision(context: context, queue: queue) == .wait)
+	}
+}

@@ -19,6 +19,8 @@ enum Constants {
 	static let tasksFile = bolDirectory.appendingPathComponent("tasks.jsonl")
 	/// The brain's current foreground session id.
 	static let sessionFile = bolDirectory.appendingPathComponent("session_id")
+	/// Task results waiting to be heard or read, one JSON line per change (see InboxStore).
+	static let inboxFile = bolDirectory.appendingPathComponent("inbox.jsonl")
 	/// Recent dictations (a week's worth), one JSON line each.
 	static let dictationsFile = bolDirectory.appendingPathComponent("dictations.jsonl")
 	/// Bol's own copy of every conversation (the brain mirrors each transcript here), kept whatever Claude Code
@@ -89,6 +91,9 @@ enum Constants {
 	static let speakerIdleSeconds = 3.0
 
 	// MARK: Results inbox (seconds)
+
+	/// Unread items younger than this are announced when Bol starts ("You have 2 updates from before").
+	static let launchAnnounceSeconds: TimeInterval = 24 * 3600
 
 	/// How often the drain re-checks, so a missed state change can't strand an unread result.
 	static let drainWatchdogSeconds = 1.0

@@ -25,6 +25,8 @@ struct DrainContext: Equatable {
 	var now = Date()
 	/// A short pause between items, or after a stop, before the next one starts.
 	var pausedUntil = Date.distantPast
+	/// Items you were already told about (listed at launch, or summarised): they wait to be asked for.
+	var announced: Set<String> = []
 }
 
 enum DrainDecision: Equatable {
@@ -40,7 +42,7 @@ enum DrainDecision: Equatable {
 /// missed edge can't strand an item.
 func drainDecision(context: DrainContext, queue: [InboxItem]) -> DrainDecision {
 	guard context.voice == .idle, !context.isTyping, !context.isHeld, context.now >= context.pausedUntil,
-		let next = InboxItem.unread(in: queue).first
+		let next = InboxItem.unread(in: queue).first(where: { !context.announced.contains($0.id) })
 	else { return .wait }
 	return context.isSilent ? .showSilently(id: next.id) : .speak(id: next.id)
 }
