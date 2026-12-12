@@ -38,6 +38,7 @@ final class InboxBadge {
 	private let model: InboxModel
 	private weak var hud: HUD?
 	private var tracker: Timer?
+	private var lastLogged = ""
 
 	/// Whether the pill is on screen right now.
 	var isVisible: Bool { panel.isVisible }
@@ -67,6 +68,7 @@ final class InboxBadge {
 			panel.orderOut(nil)
 			tracker?.invalidate()
 			tracker = nil
+			lastLogged = ""
 			Log.info(message: "badge: hidden")
 			return
 		}
@@ -74,9 +76,13 @@ final class InboxBadge {
 		let size = host.fittingSize
 		if panel.frame.size != size { panel.setContentSize(size) }
 		position()
+		if lastLogged != model.title + "\(model.hasError)" {
+			lastLogged = model.title + "\(model.hasError)"
+			Log.info(message: "badge: \(model.title) red=\(model.hasError) visible=\(panel.isVisible)")
+		}
 		if !panel.isVisible {
 			panel.orderFrontRegardless()
-			Log.info(message: "badge: shown (\(model.title))")
+
 		}
 		if tracker == nil {
 			let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.position() }

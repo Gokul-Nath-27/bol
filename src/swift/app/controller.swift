@@ -135,6 +135,8 @@ final class Controller {
 	private var inbox: [InboxItem] { store.items }
 	/// You pressed Esc twice in a row: the queue waits until you ask for it.
 	private var isQueueHeld = false
+	/// When the first of a burst of results arrived (see `InboxSpeech.batchPause`).
+	private var burstStartedAt = Date.distantPast
 	/// Unread items Bol already told you about (at launch): they wait for you to ask.
 	private var announced = Set<String>()
 	/// The tasks a summary just told you about: "yes" reads them.
@@ -268,6 +270,7 @@ final class Controller {
 			brainTask = .cancelled
 			brain.interrupt()
 		}
+		Log.info(message: "stop: everything stopped (the inbox is untouched)")
 		hud.notice(title: "Stopped", icon: "stop.fill", hideAfter: 1.0)
 		drainPausedUntil = Date().addingTimeInterval(Constants.stopPauseSeconds)
 		goIdle(lingerSeconds: 1.0)
@@ -729,7 +732,7 @@ final class Controller {
 	}
 
 	private func updateMic() {
-		guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+		guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, !Self.isSpeechFaked else { return }
 		if isMicNeeded, !audio.isRunning {
 			audioQueue.sync { ring.removeAll() }
 			do {
@@ -758,7 +761,8 @@ final class Controller {
 	private func beginListening(mode: ListenMode) {
 		endListeningSession()
 		let provider = SpeechToTextProviders.active(config: config)
-		let session = provider.makeSession(config: config)
+		let session: SpeechToTextSession =
+			Self.isSpeechFaked ? FakeSpeechToText() : provider.makeSession(config: config)
 		let current = Listening(mode: mode, session: session)
 		if case .dictation = mode { current.isRevealed = false }
 		listening = current
@@ -821,6 +825,11 @@ final class Controller {
 
 		Task { @MainActor [weak self] in
 			let token: String?
+			if Self.isSpeechFaked {
+				guard let self, current === self.listening else { return }
+				session.start(claudeToken: nil)
+				return
+			}
 			switch provider.credential {
 			case .claudeSubscription: token = await ClaudeAuth.accessToken(isUserAction: true)
 			case .none, .apiKey: token = nil
@@ -1070,11 +1079,15 @@ final class Controller {
 			}
 			if case .listening = state {
 				// You're talking or dictating: it waits until you're done.
-				enqueue(name: lastPrompt, text: text, isError: isError, id: resultId ?? UUID().uuidString)
+				enqueue(
+					name: resultId == nil && isError ? "Bol" : lastPrompt, text: text, isError: isError,
+					id: resultId ?? UUID().uuidString)
 				return
 			}
 			if !isThreadShown {
-				enqueue(name: lastPrompt, text: text, isError: isError, id: resultId ?? UUID().uuidString)
+				enqueue(
+					name: resultId == nil && isError ? "Bol" : lastPrompt, text: text, isError: isError,
+					id: resultId ?? UUID().uuidString)
 				return
 			}
 			if config.isSilentMode {
@@ -1088,19 +1101,30 @@ final class Controller {
 	// MARK: Dev hooks (scripted tests)
 
 	/// Dev-only: hand over a task result as if the brain had sent it, whatever the voice loop is doing.
-	func devDeliver(name: String, text: String, isError: Bool, id: String?) {
+	func devDeliver(name: String, text: String, isError: Bool, id: String?, age: TimeInterval = 0) {
 		let job = "dev-" + name
 		if !tasks.contains(where: { $0.job == job }) { tasks.append((job, name)) }
-		enqueue(name: name, text: text, isError: isError, taskId: job, id: id ?? UUID().uuidString)
+		enqueue(name: name, text: text, isError: isError, taskId: job, id: id ?? UUID().uuidString, age: age)
+	}
+
+	/// Dev-only: a request you're watching goes out (no brain call), so its reply can be sent with `devForegroundReply`.
+	func devBeginForegroundRequest(prompt: String) {
+		if case .listening = state { abortListening() }
+		lastPrompt = prompt
+		brainTask = .working
+		isThreadShown = true
+		hud.thinking(prompt: prompt)
+		state = .thinking
 	}
 
 	/// Dev-only: the reply to a request you are watching, as if the brain had just answered it.
 	func devForegroundReply(text: String) {
-		lastPrompt = "dev request"
+		if lastPrompt.isEmpty { lastPrompt = "dev request" }
 		brainTask = .working
 		isThreadShown = true
 		state = .thinking
 		handleBrain(event: .result(text: text, isError: false, job: nil, isDelegated: false, resultId: nil))
+		handleBrain(event: .idle(seq: requestSeq))  // the brain reports it has nothing left right after the reply
 	}
 
 	/// Dev-only: the actions a person would take, by name.
@@ -1112,6 +1136,7 @@ final class Controller {
 		case "dictateEnd": handleDictation(output: .discard)
 		case "type": inputEdited(text: info["text"] as? String ?? "typed")
 		case "restartBrain": handleBrain(event: .restarted)
+		case "beginRequest": devBeginForegroundRequest(prompt: info["text"] as? String ?? "dev request")
 		case "silent":
 			var changed = config
 			changed.isSilentMode = info["on"] as? Bool ?? true
@@ -1143,8 +1168,18 @@ final class Controller {
 
 	/// A background result or reply has arrived: it is kept, then spoken as soon as Bol is free (see `drain`).
 	/// `name` is the task, or the request a reply answers.
-	func enqueue(name: String, text: String, isError: Bool, taskId: String? = nil, id: String = UUID().uuidString) {
-		let item = InboxItem(id: id, taskId: taskId, name: name, text: text, isError: isError)
+	func enqueue(
+		name: String, text: String, isError: Bool, taskId: String? = nil, id: String = UUID().uuidString,
+		age: TimeInterval = 0
+	) {
+		let now = Date()
+		let item = InboxItem(
+			id: id, taskId: taskId, name: name.isEmpty ? "Bol" : name, text: text, isError: isError,
+			createdAt: now.addingTimeInterval(-age))
+		// A result that starts a burst waits a moment for its neighbours; an error never waits.
+		let wasQuiet = !unreadItems.contains {
+			!$0.isError && !announced.contains($0.id) && now.timeIntervalSince($0.createdAt) < 600
+		}
 		guard store.add(item) else {
 			Log.info(message: "inbox: \(item.id) already here (a replayed result): ignored")
 			return
@@ -1153,6 +1188,12 @@ final class Controller {
 			message:
 				"inbox: + \(item.id) [\(name)]\(isError ? " error" : "") unread=\(unreadItems.count) voice=\(state)")
 		onStateChange?()
+		if !isError, state == .idle {
+			if wasQuiet { burstStartedAt = now }
+			let until = InboxSpeech.batchPause(firstArrival: burstStartedAt, now: now)
+			drainPausedUntil = max(drainPausedUntil, until)
+			scheduleDrain(after: until.timeIntervalSince(now))
+		}
 		drain(source: "arrived")
 	}
 
@@ -1351,7 +1392,10 @@ final class Controller {
 		guard let item = store.item(id: id) else { return }
 		store.update(id: id) { $0.state = .speaking }
 		lastSpokenItemId = id
-		Log.info(message: "inbox: speak \(id) [\(item.name)] unread=\(unreadItems.count)")
+		Log.info(
+			message:
+				"inbox: speak \(id) [\(item.name)]\(item.isError ? " error" : "") unread=\(unreadItems.count) text=\(InboxSpeech.spokenText(item: item))"
+		)
 		playEarcon(item.isError ? .error : .item)
 		lastPrompt = item.name
 		speak(
@@ -1560,7 +1604,7 @@ final class Controller {
 	/// `display` is what the bar shows when it differs from what is said (an error's full text).
 	private func speak(text: String, display: String? = nil, item id: String? = nil, then requested: ListenMode?) {
 		// No mic connected: listening for a follow-up would only replace the reply with an error.
-		let next = requested == .followUp && !AudioCapture.hasInputDevice ? nil : requested
+		let next = requested == .followUp && !AudioCapture.hasInputDevice && !Self.isSpeechFaked ? nil : requested
 		stopSpeaking()
 		let current = Speech()
 		speech = current

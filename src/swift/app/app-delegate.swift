@@ -161,6 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	/// Claude Code missing or signed out blocks the assistant: setup reopens at the failing step.
 	private func startAssistantIfReady() {
+		// Scripted tests (BolDevHooks + BolDevFakeSpeech) run without Claude Code: no brain request is ever made.
+		if UserDefaults.standard.bool(forKey: Constants.devHooksDefaultsKey),
+			UserDefaults.standard.bool(forKey: Constants.devFakeSpeechDefaultsKey)
+		{
+			startAssistant()
+			return
+		}
 		Task { @MainActor [weak self] in
 			let status = await EngineStatus.check()
 			if status.isReady {
@@ -250,11 +257,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				let info = note.userInfo ?? [:]
 				controller.devDeliver(
 					name: info["name"] as? String ?? "Dev task", text: info["text"] as? String ?? "Done.",
-					isError: info["isError"] as? Bool ?? false, id: info["id"] as? String)
+					isError: info["isError"] as? Bool ?? false, id: info["id"] as? String,
+					age: (info["age"] as? NSNumber)?.doubleValue ?? 0)
 			case "foregroundReply":
 				controller.devForegroundReply(text: note.userInfo?["text"] as? String ?? "Here you go.")
 			case "inbox": controller.devLogInbox()
-			case "escape", "talk", "dictateStart", "dictateEnd", "type", "restartBrain", "silent":
+			case "escape", "talk", "dictateStart", "dictateEnd", "type", "restartBrain", "silent", "beginRequest":
 				controller.devPerform(action: note.userInfo?["action"] as? String ?? "", info: note.userInfo ?? [:])
 			case "requestAccessibility": MacPermission.accessibility.request()
 			case "requestScreenRecording": MacPermission.screenRecording.request()
