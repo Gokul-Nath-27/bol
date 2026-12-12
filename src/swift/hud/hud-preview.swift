@@ -95,7 +95,9 @@ enum HUDPreview {
 					m.phase = .listening
 					m.status = "Listening"
 					m.attachments = [
-						URL(fileURLWithPath: "/Users/me/Desktop/CleanShot 2026-11-18 at 6.50.03 PM@2x.png")
+						URL(fileURLWithPath: "/Users/me/Desktop/CleanShot 2026-11-18 at 6.50.03 PM@2x.png"),
+						URL(fileURLWithPath: "/Users/me/Desktop/Screenshot 2026-11-18 at 6.51.12 PM.png"),
+						URL(fileURLWithPath: "/Users/me/Documents/Quarterly report.pdf"),
 					]
 				}
 			),
@@ -192,7 +194,78 @@ enum HUDPreview {
 				try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
 			}
 		}
+		renderUpdates(to: dir)
 		print("rendered \(states.count) states to \(dir)")
+	}
+
+	/// The updates badge over the bar (none, two, with a failure), and the updates list.
+	@MainActor private static func renderUpdates(to dir: String) {
+		func save<V: View>(_ view: V, name: String, size: CGSize) {
+			let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+			r.scale = 2
+			if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+				let png = rep.representation(using: .png, properties: [:])
+			{
+				try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+			}
+		}
+		func inbox(_ items: [InboxItem]) -> InboxModel {
+			let model = InboxModel()
+			model.unread = items
+			return model
+		}
+		let result = InboxItem(
+			taskId: "t1", name: "Chrome extension icon", text: "Done. The new icon is in the build folder.")
+		let second = InboxItem(taskId: "t2", name: "Weekly report", text: "The report is ready and saved to Downloads.")
+		let failed = InboxItem(
+			taskId: "t3", name: "Slide export", text: "Couldn't find the template file. Check the path.", isError: true)
+		let cases: [(String, [InboxItem])] = [
+			("20-updates-none", []), ("21-updates-two", [result, second]),
+			("22-updates-error", [failed, result, second]),
+		]
+		for (name, items) in cases {
+			let m = HUDModel()
+			m.isVisible = true
+			m.phase = .replied
+			m.isSilent = false
+			m.status = "Bol"
+			m.context = "make the icon bigger"
+			m.text = "Done. The new icon is in the build folder."
+			let badge = inbox(items)
+			let view = ZStack {
+				LinearGradient(
+					colors: [Color(red: 0.16, green: 0.32, blue: 0.48), Color(red: 0.36, green: 0.55, blue: 0.62)],
+					startPoint: .top, endPoint: .bottom)
+				HUDView(model: m)
+				if !items.isEmpty {
+					VStack {
+						Spacer()
+						InboxBadgeView(model: badge).padding(.bottom, 100)
+					}
+				}
+			}
+			save(view, name: name, size: CGSize(width: 760, height: 520))
+		}
+		let model = inbox([failed, result, second])
+		model.history = [
+			InboxItem(taskId: "t4", name: "Calendar cleanup", text: "Moved three meetings to Thursday.", state: .heard),
+			InboxItem(
+				taskId: "t5", name: "Flights to Goa", text: "Found two options under 8000 rupees.", state: .skipped),
+		]
+		let list = InboxListView(model: model).environment(\.colorScheme, .dark)
+			.background(Color(nsColor: .windowBackgroundColor)).frame(width: 820, height: 560)
+		let window = NSWindow(contentViewController: NSHostingController(rootView: list))
+		window.appearance = NSAppearance(named: .darkAqua)
+		window.setContentSize(NSSize(width: 820, height: 560))
+		window.orderFront(nil)
+		RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+		if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+			view.cacheDisplay(in: view.bounds, to: rep)
+			if let png = rep.representation(using: .png, properties: [:]) {
+				try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("23-updates-list.png"))
+			}
+		}
+		window.close()
 	}
 }
 

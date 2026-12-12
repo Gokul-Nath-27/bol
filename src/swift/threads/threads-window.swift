@@ -18,9 +18,49 @@ struct ThreadsActions {
 	var openSettings: () -> Void = {}
 }
 
+/// The "Updates" row above the thread list: unread results, with a red dot for failures.
+private struct UpdatesRow: View {
+	@ObservedObject var model: InboxModel
+	let action: () -> Void
+	@State private var isHovering = false
+
+	var body: some View {
+		Button(action: action) {
+			HStack(spacing: 9) {
+				Image(systemName: model.hasError ? "exclamationmark.triangle.fill" : "tray.full")
+					.font(.system(size: 10.5, weight: .medium))
+					.foregroundStyle(model.hasError ? Color.red : Color.secondary)
+					.frame(width: 14)
+				Text("Updates")
+					.font(.system(size: 13, weight: model.isShown ? .medium : .regular))
+					.foregroundStyle(model.isShown ? .primary : .secondary)
+				Spacer(minLength: 6)
+				if model.count > 0 {
+					Text("\(model.count)")
+						.font(.system(size: 11, weight: .semibold).monospacedDigit())
+						.foregroundStyle(.white)
+						.padding(.horizontal, 7).padding(.vertical, 1)
+						.background(Capsule().fill(model.hasError ? Color.red : Color.accentColor))
+				}
+			}
+			.padding(.horizontal, 10)
+			.frame(height: 30)
+			.background(
+				RoundedRectangle(cornerRadius: 7, style: .continuous)
+					.fill(Color.primary.opacity(model.isShown ? 0.10 : isHovering ? 0.05 : 0))
+			)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.onHover { isHovering = $0 }
+		.help("Results from background tasks that you haven't heard or read yet")
+	}
+}
+
 /// Bol's main window: every conversation and background task, read-only, with Talk and Settings at hand.
 struct ThreadsView: View {
 	@ObservedObject var store: ThreadStore
+	@ObservedObject var inbox = InboxModel.shared
 	@ObservedObject private var shortcuts = ShortcutState.shared
 	var actions = ThreadsActions()
 	@FocusState private var isSearchFocused: Bool
@@ -78,6 +118,8 @@ struct ThreadsView: View {
 			.padding(.leading, 18)
 			.padding(.trailing, 12)
 			.padding(.bottom, 12)
+			UpdatesRow(model: inbox) { inbox.isShown = true }
+				.padding(.horizontal, 10).padding(.bottom, 4)
 			SearchField(text: $store.query, isFocused: $isSearchFocused).padding(.horizontal, 12).padding(.bottom, 6)
 			ScrollView {
 				LazyVStack(alignment: .leading, spacing: 1, pinnedViews: []) {
@@ -94,6 +136,7 @@ struct ThreadsView: View {
 								thread: thread, isSelected: isSelected && store.openTaskId == nil,
 								isCurrent: thread.id == store.currentId, now: store.now
 							) {
+								inbox.isShown = false
 								store.openTaskId = nil
 								store.selectedId = thread.id
 							}
@@ -106,6 +149,7 @@ struct ThreadsView: View {
 								store.tasks(threadId: thread.id).filter { isSelected || $0.isLive(now: store.now) }
 							) { task in
 								TaskRow(task: task, isSelected: task.id == store.openTaskId, now: store.now) {
+									inbox.isShown = false
 									store.show(task: task)
 								}
 							}
@@ -142,7 +186,9 @@ struct ThreadsView: View {
 	// MARK: Detail
 
 	@ViewBuilder private var detail: some View {
-		if let task = store.openTask {
+		if inbox.isShown {
+			InboxListView(model: inbox, now: store.now)
+		} else if let task = store.openTask {
 			taskDetail(task: task)
 		} else if let thread = store.selected {
 			VStack(spacing: 0) {
@@ -467,7 +513,9 @@ final class ThreadsWindowController: NSObject, NSWindowDelegate {
 		super.init()
 	}
 
-	@MainActor func show() {
+	/// Opens the window; `updates` shows the updates list instead of a thread.
+	@MainActor func show(updates: Bool = false) {
+		if updates { InboxModel.shared.isShown = true }
 		if window == nil {
 			let w = NSWindow(
 				contentViewController: NSHostingController(rootView: ThreadsView(store: store, actions: actions)))
@@ -486,6 +534,23 @@ final class ThreadsWindowController: NSObject, NSWindowDelegate {
 		}
 		store.start()
 		if let window { AppPresence.show(window: window) }
+	}
+
+	/// Opens the window on a task (from the updates list).
+	@MainActor func show(task taskId: String) {
+		InboxModel.shared.isShown = false
+		show()
+		openWhenLoaded(taskId: taskId, attempts: 10)
+	}
+
+	@MainActor private func openWhenLoaded(taskId: String, attempts: Int) {
+		if let task = store.tasks.first(where: { $0.id == taskId }) {
+			store.show(task: task)
+		} else if attempts > 0 {
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+				MainActor.assumeIsolated { self?.openWhenLoaded(taskId: taskId, attempts: attempts - 1) }
+			}
+		}
 	}
 
 	func windowWillClose(_ notification: Notification) {

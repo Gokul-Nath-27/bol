@@ -72,6 +72,8 @@ final class SettingsModel: ObservableObject {
 	@Published private(set) var engine: EngineStatus?
 	@Published private(set) var isCheckingEngine = false
 	@Published private(set) var usage: [PlanLimit] = []
+	/// One entry per account when several are configured; empty with a single account (then `usage` is shown).
+	@Published private(set) var accountUsages: [AccountUsage] = []
 	@Published private(set) var usageError: String?
 	@Published private(set) var isLoadingUsage = false
 	@Published private(set) var usageUpdatedAt: Date?
@@ -243,6 +245,14 @@ final class SettingsModel: ObservableObject {
 		guard !isLoadingUsage else { return }
 		isLoadingUsage = true
 		Task { @MainActor in
+			if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
+				let all = await PlanUsage.fetchAll(accounts: accounts)
+				withAnimation(.easeOut(duration: 0.25)) { accountUsages = all }
+				usageUpdatedAt = Date()
+				isLoadingUsage = false
+				return
+			}
+			accountUsages = []
 			do {
 				let limits = try await PlanUsage.fetch()
 				withAnimation(.easeOut(duration: 0.25)) { usage = limits }

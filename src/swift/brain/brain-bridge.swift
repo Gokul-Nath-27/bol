@@ -8,7 +8,8 @@ final class BrainBridge {
 		case ready
 		case tool(name: String, summary: String, job: String?)
 		/// `isDelegated`: the thread's turn only handed the request to a task, so the reply is an acknowledgement.
-		case result(text: String, isError: Bool, job: String?, isDelegated: Bool)
+		/// `resultId` is stable for one result, so a replayed event is recognised (the inbox ignores it twice).
+		case result(text: String, isError: Bool, job: String?, isDelegated: Bool, resultId: String?)
 		/// The turn stopped by an interrupt has ended; it carries no answer.
 		case interrupted
 		/// The conversation has nothing left to do, as of request number `seq`.
@@ -42,7 +43,8 @@ final class BrainBridge {
 		case running, done, failed, stopped
 	}
 
-	/// The settings the brain reads at startup; changing any of them restarts it.
+	/// The settings the brain reads at startup; changing any of them restarts it, except the model, which is
+	/// switched in place (see `update(config:)`).
 	private struct LaunchSettings: Equatable {
 		let workingDirectory: String
 		let claudeModel: ClaudeModel
@@ -56,6 +58,11 @@ final class BrainBridge {
 			claudeEffort = config.claudeEffort
 			isChromeEnabled = config.isChromeEnabled
 			screenAccess = config.screenAccess
+		}
+
+		static func == (a: LaunchSettings, b: LaunchSettings) -> Bool {
+			a.workingDirectory == b.workingDirectory && a.claudeEffort == b.claudeEffort
+				&& a.isChromeEnabled == b.isChromeEnabled && a.screenAccess == b.screenAccess
 		}
 
 		func environment(claude: URL) -> [String: String] {
@@ -91,7 +98,7 @@ final class BrainBridge {
 			onEvent?(
 				.result(
 					text: "My brain is missing from the app. Reinstall Bol.", isError: true, job: nil,
-					isDelegated: false))
+					isDelegated: false, resultId: nil))
 			return
 		}
 		guard let claude = ClaudeCode.executable else {
@@ -99,7 +106,7 @@ final class BrainBridge {
 			onEvent?(
 				.result(
 					text: "Claude Code isn't installed. Open Bol's setup to install it.", isError: true, job: nil,
-					isDelegated: false))
+					isDelegated: false, resultId: nil))
 			return
 		}
 		let process = Process()
@@ -151,7 +158,13 @@ final class BrainBridge {
 	/// Returns whether it restarted.
 	func update(config: Config) -> Bool {
 		let newSettings = LaunchSettings(config: config)
-		guard newSettings != settings else { return false }
+		let isNewModel = newSettings.claudeModel != settings.claudeModel
+		guard newSettings != settings else {
+			settings = newSettings
+			// Only the model changed: the running thread and its tasks switch from their next turn.
+			if isNewModel && process != nil { send(command: .setModel(model: newSettings.claudeModel.rawValue)) }
+			return false
+		}
 		settings = newSettings
 		guard process != nil else { return false }
 		Log.info(message: "brain: settings changed, restarting")
@@ -205,9 +218,10 @@ final class BrainBridge {
 		case continueSession(sessionId: String)
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
 		case mcpStatus
+		case setModel(model: String)
 
 		private enum Key: String, CodingKey {
-			case type, text, job, seq, id, isError, images, sessionId, name
+			case type, text, job, seq, id, isError, images, sessionId, name, model
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -239,6 +253,9 @@ final class BrainBridge {
 				try container.encode(sessionId, forKey: .sessionId)
 			case .mcpStatus:
 				try container.encode("mcpStatus", forKey: .type)
+			case .setModel(let model):
+				try container.encode("setModel", forKey: .type)
+				try container.encode(model, forKey: .model)
 			case .controlResult(let id, let text, let isError, let images):
 				try container.encode("controlResult", forKey: .type)
 				try container.encode(id, forKey: .id)
@@ -254,7 +271,7 @@ final class BrainBridge {
 		case ready
 		case tool(name: String, summary: String, job: String?)
 		case text(String)
-		case result(text: String, isError: Bool, job: String?, isDelegated: Bool)
+		case result(text: String, isError: Bool, job: String?, isDelegated: Bool, resultId: String?)
 		case interrupted
 		case idle(seq: Int)
 		case control(id: String, action: ControlAction)
@@ -271,7 +288,7 @@ final class BrainBridge {
 				mcpSignInDone, log
 		}
 		private enum Key: String, CodingKey {
-			case type, name, summary, text, isError, isInterrupted, isDelegated, id, reason, msg, job, seq,
+			case type, name, summary, text, isError, isInterrupted, isDelegated, resultId, id, reason, msg, job, seq,
 				action, servers,
 				problems, status, skills, url, error
 		}
@@ -292,7 +309,8 @@ final class BrainBridge {
 			case .result:
 				self = .result(
 					text: try c.decode(String.self, forKey: .text), isError: try c.decode(Bool.self, forKey: .isError),
-					job: job, isDelegated: try c.decodeIfPresent(Bool.self, forKey: .isDelegated) ?? false)
+					job: job, isDelegated: try c.decodeIfPresent(Bool.self, forKey: .isDelegated) ?? false,
+					resultId: try c.decodeIfPresent(String.self, forKey: .resultId))
 			case .idle: self = .idle(seq: try c.decode(Int.self, forKey: .seq))
 			case .mcpStatus:
 				self = .mcpStatus(
@@ -349,8 +367,8 @@ final class BrainBridge {
 			onEvent?(.ready)
 		case .tool(let name, let summary, let job): onEvent?(.tool(name: name, summary: summary, job: job))
 		case .text: break  // interim narration; only the final result is spoken
-		case .result(let text, let isError, let job, let isDelegated):
-			onEvent?(.result(text: text, isError: isError, job: job, isDelegated: isDelegated))
+		case .result(let text, let isError, let job, let isDelegated, let resultId):
+			onEvent?(.result(text: text, isError: isError, job: job, isDelegated: isDelegated, resultId: resultId))
 		case .interrupted: onEvent?(.interrupted)
 		case .idle(let seq): onEvent?(.idle(seq: seq))
 		case .control(let id, let action): onEvent?(.control(id: id, action: action))
@@ -369,7 +387,10 @@ final class BrainBridge {
 		Log.info(message: "brain: exited with \(stopped.terminationStatus)")
 		process = nil
 		stdin = nil
-		onEvent?(.result(text: "My brain process stopped. Restarting it.", isError: true, job: nil, isDelegated: false))
+		onEvent?(
+			.result(
+				text: "My brain process stopped. Restarting it.", isError: true, job: nil, isDelegated: false,
+				resultId: nil))
 		onEvent?(.restarted)
 		restartCount += 1
 		guard restartCount < Constants.maxBrainRestarts else { return }

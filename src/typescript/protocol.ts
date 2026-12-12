@@ -4,8 +4,9 @@
 //                    | {type:"interrupt"} | {type:"reset"} | {type:"continue", sessionId}
 //                    | {type:"mcpSignIn", name}
 //                    | {type:"forgetThread", sessionId}: the user deleted that thread (and its tasks)
+//                    | {type:"setModel", model}: Settings picked another model; live sessions and new tasks use it
 // stdout (to app):   {type:"ready"} | {type:"tool", name, summary} | {type:"text", text}
-//                    | {type:"result", text, isError, isInterrupted?, isDelegated?}
+//                    | {type:"result", text, isError, resultId, isInterrupted?, isDelegated?}
 //                    | {type:"screen", reason} | {type:"log", msg}
 //                    | {type:"idle", seq} | {type:"control", id, action}
 //                    | {type:"mcpStatus", servers: [{name, status, error, source, tools}], problems: [{name, error}]}
@@ -33,6 +34,7 @@ export const Command = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('mcpStatus') }),
 	z.object({ type: z.literal('mcpSignIn'), name: z.string().min(1) }),
 	z.object({ type: z.literal('forgetThread'), sessionId: z.string().regex(/^[0-9a-f-]{36}$/) }),
+	z.object({ type: z.literal('setModel'), model: z.string().min(1) }),
 	z.object({
 		type: z.literal('controlResult'),
 		id: z.string(),

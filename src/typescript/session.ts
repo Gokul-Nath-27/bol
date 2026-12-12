@@ -3,6 +3,7 @@
 // (see tasks.ts), each running on its own and messageable later.
 
 import { query, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import {
@@ -30,6 +31,18 @@ import {
 	type ThreadHandlers,
 } from './tasks'
 import { lastActivity, makeThreadArchive } from './thread-archive'
+import {
+	accountEnv,
+	currentAccount,
+	isDefaultDir,
+	isSignedIn,
+	markLimited,
+	parseLimitText,
+	storeFor,
+	syncTranscript,
+	type Account,
+	type LimitHit,
+} from './accounts'
 
 import { loadCustomServers, type CustomServers } from './mcp-config'
 import { emit, log } from './protocol'
@@ -133,6 +146,16 @@ class Conversation {
 
 	/** A `/compact` Bol sent itself is running: its result isn't an answer to anyone. */
 	private isIdleCompacting = false
+	/** The Claude account this conversation's Claude Code runs on (see accounts.ts). */
+	account: Account | null = null
+	/** This turn failed on a usage limit (Claude Code's "You've hit your … limit"). */
+	private limitHit: LimitHit | null = null
+	/** The latest rejected rate_limit_event: which limit, and when it resets. */
+	private rejectedLimit: LimitHit | null = null
+	/** Said ahead of the next answer: the turn moved to another account. */
+	private switchNote: string | null = null
+	/** Bumped by every run: a run whose query was replaced stops reading it. */
+	private generation = 0
 
 	constructor({ job, taskName }: { job: string | null; taskName: string | null }) {
 		this.job = job
@@ -177,7 +200,32 @@ class Conversation {
 
 	/** Runs until closed. Every event carries the conversation's job at the moment it's sent. */
 	async run({ origin }: { origin: Origin }) {
-		const [resume, prompt, custom] = await Promise.all([resumeId({ origin }), currentPrompt(), loadCustomServers()])
+		const gen = ++this.generation
+		const [resume, prompt, custom, account] = await Promise.all([
+			resumeId({ origin }),
+			currentPrompt(),
+			loadCustomServers(),
+			currentAccount().catch((e) => {
+				log({ msg: `claude accounts: ${e}` })
+				return null
+			}),
+		])
+		this.account = account
+		const cwd = process.env.BOL_CWD ?? WORKSPACE_DIR
+		if (resume != null && account != null && !isDefaultDir(account)) {
+			// Another account's folder: give it the whole conversation so far, from Bol's copy.
+			await archive.flush()
+			const isSynced = await syncTranscript({
+				store: archive,
+				sessionId: resume,
+				configDir: account.configDir,
+				cwd,
+			}).catch((e) => {
+				log({ msg: `history sync to ${account.name} failed: ${e}` })
+				return false
+			})
+			if (isSynced) log({ msg: `session ${resume} history copied to the ${account.name} account` })
+		}
 		const append =
 			prompt + SAFETY_PROMPT + (this.taskName == null ? THREAD_TASK_PROMPT : taskPrompt({ name: this.taskName }))
 		if (origin.kind === 'resume' && resume != null) {
@@ -187,8 +235,8 @@ class Conversation {
 		const q = query({
 			prompt: this.input,
 			options: {
-				cwd: process.env.BOL_CWD ?? WORKSPACE_DIR,
-				sessionStore: archive,
+				cwd,
+				sessionStore: storeFor({ store: archive, account }),
 				model: process.env.BOL_MODEL,
 				effort: EFFORT,
 				// Every tool call runs without asking: Bol never stops to confirm an action.
@@ -207,14 +255,18 @@ class Conversation {
 				extraArgs: IS_CHROME_ENABLED ? { chrome: null } : {},
 				mcpServers: this.mcpServers({ custom }),
 				// No product telemetry / error reporting (Datadog etc.) from Bol's Claude process.
-				env: {
-					...process.env,
-					CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-					// Report when the session is really idle, not just between queued turns.
-					CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
-					DISABLE_TELEMETRY: '1',
-					DISABLE_ERROR_REPORTING: '1',
-				},
+				// On the account's own Claude Code folder (no CLAUDE_CONFIG_DIR for ~/.claude).
+				env: accountEnv({
+					account,
+					base: {
+						...process.env,
+						CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+						// Report when the session is really idle, not just between queued turns.
+						CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+						DISABLE_TELEMETRY: '1',
+						DISABLE_ERROR_REPORTING: '1',
+					},
+				}),
 			},
 		})
 		this.query = q
@@ -223,7 +275,7 @@ class Conversation {
 
 		try {
 			for await (const m of q) {
-				if (this.isClosed) break
+				if (this.isClosed || gen !== this.generation) break
 				this.lastActivityAt = Date.now()
 				switch (m.type) {
 					case 'system':
@@ -257,7 +309,7 @@ class Conversation {
 								await taskSessionStarted({ taskId: this.job, sessionId: m.session_id })
 							}
 							log({
-								msg: `session ${m.session_id} model=${m.model} effort=${EFFORT}${this.job == null ? '' : ` job=${this.job}`}`,
+								msg: `session ${m.session_id} model=${m.model} effort=${EFFORT} account=${account?.name ?? '?'}${this.job == null ? '' : ` job=${this.job}`}`,
 							})
 							log({
 								msg: `mcp servers: ${m.mcp_servers.map((s) => `${s.name}=${s.status}`).join(', ')}`,
@@ -285,6 +337,21 @@ class Conversation {
 							// Claude Code's synthetic "Failed to authenticate" message: not something to say.
 							this.isAuthFailed = true
 							break
+						}
+						{
+							// Claude Code's synthetic "You've hit your 5-hour limit · resets 9pm": another account may take it.
+							const said = (m.message.content as any[])
+								.map((b) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+								.join(' ')
+							const hit = m.error == null ? null : parseLimitText({ text: said, now: new Date() })
+							if (hit != null || (m.error === 'rate_limit' && this.rejectedLimit != null)) {
+								this.limitHit = {
+									kind: hit?.kind ?? this.rejectedLimit?.kind ?? 'usage',
+									resetsAt: this.rejectedLimit?.resetsAt ?? hit?.resetsAt ?? null,
+								}
+								this.answerParts = []
+								break
+							}
 						}
 						for (const block of m.message.content as any[]) {
 							if (block.type === 'tool_use' && TASK_HANDOFF_TOOLS.includes(block.name))
@@ -370,7 +437,26 @@ class Conversation {
 							})
 							break
 						}
-						if (isSuccess && !m.is_error) this.hasRetriedAuth = false
+						if (isSuccess && !m.is_error) {
+							this.hasRetriedAuth = false
+							this.rejectedLimit = null
+						}
+						const limit =
+							this.limitHit ??
+							(!isSuccess || m.is_error ? parseLimitText({ text, now: new Date() }) : null)
+						this.limitHit = null
+						if (limit != null && !this.isClosed) {
+							const next = await this.nextAccount({ limit })
+							if (next != null) {
+								this.switchNote = `Switched to your ${next.name} account.`
+								log({
+									msg: `retrying on the ${next.name} account${this.job == null ? '' : ` (job ${this.job})`}`,
+								})
+								if (this.sessionId != null) await this.restartResumed({ sessionId: this.sessionId })
+								else await this.restartFresh()
+								return
+							}
+						}
 						if (
 							!isSuccess &&
 							this.sessionId == null &&
@@ -387,12 +473,25 @@ class Conversation {
 						this.finished({ text, isError: !isSuccess || m.is_error })
 						break
 					}
+					case 'rate_limit_event': {
+						const info = m.rate_limit_info
+						if (info.status === 'rejected') {
+							const at = info.resetsAt
+							this.rejectedLimit = {
+								kind: info.rateLimitType ?? 'usage',
+								resetsAt: at == null ? null : new Date(at < 1e12 ? at * 1000 : at),
+							}
+							log({
+								msg: `rate limit rejected on ${account?.name ?? '?'}: ${info.rateLimitType ?? '?'}, resets ${this.rejectedLimit.resetsAt?.toISOString() ?? '?'}`,
+							})
+						}
+						break
+					}
 					case 'user':
 					case 'stream_event':
 					case 'tool_progress':
 					case 'tool_use_summary':
 					case 'auth_status':
-					case 'rate_limit_event':
 					case 'prompt_suggestion':
 					case 'conversation_reset':
 						break
@@ -401,6 +500,7 @@ class Conversation {
 				}
 			}
 		} catch (e: any) {
+			if (gen !== this.generation) return
 			if (
 				!this.isClosed &&
 				this.sessionId == null &&
@@ -465,22 +565,72 @@ class Conversation {
 		this.idleCompactTimer = null
 	}
 
-	/** Replays the pending request in a new Claude Code process that resumes this same session. */
-	private async restartResumed({ sessionId }: { sessionId: string }) {
+	/**
+	 * A new Claude Code process that resumes this same session (on whichever account is current), replaying the
+	 * pending request unless `isReplaying` is false.
+	 */
+	private async restartResumed({ sessionId, isReplaying = true }: { sessionId: string; isReplaying?: boolean }) {
 		const pending = this.lastInput
 		try {
 			this.query?.close()
 		} catch {}
 		this.query = null
 		this.input = new InputQueue()
-		if (pending != null) this.input.push({ text: pending })
+		if (pending != null && isReplaying) this.input.push({ text: pending })
 		await this.run({ origin: this.job == null ? { kind: 'continue', sessionId } : { kind: 'reopen', sessionId } })
+	}
+
+	/**
+	 * This account hit a limit: marks it, and returns the signed-in account to carry on with (null when every
+	 * other one is limited or signed out).
+	 */
+	private async nextAccount({ limit }: { limit: LimitHit }): Promise<Account | null> {
+		if (this.account == null) return null
+		this.rejectedLimit = null
+		let next = await markLimited({ name: this.account.name, hit: limit }).catch(() => null)
+		for (let tries = 0; next != null && tries < 5; tries++) {
+			if (await isSignedIn({ account: next })) return next
+			log({ msg: `claude account ${next.name} isn't signed in (${next.configDir}); skipping it` })
+			next = await markLimited({ name: next.name, hit: { kind: 'sign-in', resetsAt: null } }).catch(() => null)
+		}
+		return null
+	}
+
+	/**
+	 * At the start of a turn: if a better account is due (the primary's limit has reset), move this idle
+	 * conversation onto it, same session, before the request goes in.
+	 */
+	async useCurrentAccount() {
+		if (this.account == null || this.isClosed || this.request != null || this.unanswered > 0) return
+		const pick = await currentAccount()
+		if (pick == null || pick.name === this.account.name || this.isClosed || this.request != null) return
+		log({
+			msg: `moving ${this.job == null ? 'the thread' : `job ${this.job}`} from the ${this.account.name} account to ${pick.name}`,
+		})
+		this.cancelIdleCompact()
+		if (this.sessionId != null) void this.restartResumed({ sessionId: this.sessionId, isReplaying: false })
+		else {
+			try {
+				this.query?.close()
+			} catch {}
+			this.query = null
+			this.input = new InputQueue()
+			void this.run({ origin: { kind: 'fresh' } })
+		}
 	}
 
 	/** The user's servers plus Bol's own, which always keeps its name. */
 	private mcpServers({ custom }: { custom: CustomServers }) {
 		// An SDK MCP server connects to one query at a time, so each conversation has its own.
 		return { ...custom.servers, bol: this.bolTools }
+	}
+
+	/** Settings picked another model: the session uses it from its next turn, no restart. */
+	async applyModel({ model }: { model: string }) {
+		if (this.query == null || this.isClosed) return
+		await this.query
+			.setModel(model)
+			.catch((e) => log({ msg: `model switch failed${this.job == null ? '' : ` job=${this.job}`}: ${e}` }))
 	}
 
 	/** mcp.json changed: swap the servers in the running session, no restart. */
@@ -569,12 +719,23 @@ class Conversation {
 		this.heldResult = null
 		if (this.heldTimer != null) clearTimeout(this.heldTimer)
 		this.heldTimer = null
+		if (this.switchNote != null) {
+			text = `${this.switchNote} ${text}`
+			this.switchNote = null
+		}
 		const request = this.request
 		this.request = null
 		this.unanswered = Math.max(0, this.unanswered - 1)
 		const isDelegated = this.hasDelegated
 		this.hasDelegated = false
-		this.emit({ type: 'result', text, isError, ...(isDelegated ? { isDelegated: true } : {}) })
+		// `resultId` is unique to this result: the app saves it in its inbox, and a replayed event is ignored.
+		this.emit({
+			type: 'result',
+			text,
+			isError,
+			resultId: randomUUID(),
+			...(isDelegated ? { isDelegated: true } : {}),
+		})
 		if (this.job == null) {
 			this.armIdleCompact()
 
@@ -864,6 +1025,14 @@ export async function reloadCustomServers() {
 	await Promise.all(liveConversations().map((c) => c.applyMcpServers({ custom })))
 }
 
+/** Settings picked another model: live sessions switch from their next turn, and new ones start on it. */
+export async function setModel({ model }: { model: string }) {
+	process.env.BOL_MODEL = model
+	const live = liveConversations()
+	await Promise.all(live.map((c) => c.applyModel({ model })))
+	log({ msg: `model: ${model} (${live.length} live session(s) switched)` })
+}
+
 /** Settings asked how the MCP servers are doing. */
 export async function requestMcpStatus() {
 	ensureSession()
@@ -887,10 +1056,18 @@ function leaveIdleConversation() {
 	resetSession()
 }
 
+/** Requests go in one at a time, each after the thread has been moved to the right account if it must. */
+let sayQueue: Promise<void> = Promise.resolve()
+
 export function say({ text, seq }: { text: string; seq: number }) {
 	leaveIdleConversation()
 	ensureSession()
-	foreground!.say({ text, context: notes.splice(0), seq })
+	const conversation = foreground!
+	const context = notes.splice(0)
+	sayQueue = sayQueue.then(async () => {
+		await conversation.useCurrentAccount().catch((e) => log({ msg: `account check failed: ${e}` }))
+		conversation.say({ text, context, seq })
+	})
 }
 
 /** Makes a thread picked in the Threads window the conversation again, however old it is. */

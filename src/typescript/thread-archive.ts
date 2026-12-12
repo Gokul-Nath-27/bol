@@ -48,7 +48,10 @@ export async function lastActivity({ sessionId }: { sessionId: string }): Promis
 	return (await stat(file).catch(() => null))?.mtime ?? null
 }
 
-export function makeThreadArchive(): SessionStore {
+/** Bol's store, plus `flush`: waits for the writes already queued (before copying a transcript elsewhere). */
+export type ThreadArchive = SessionStore & { flush(): Promise<void> }
+
+export function makeThreadArchive(): ThreadArchive {
 	/** uuids already in each file, so a retried batch isn't written twice. */
 	const written = new Map<string, Set<string>>()
 	/** Writes to one file run in order. */
@@ -65,6 +68,10 @@ export function makeThreadArchive(): SessionStore {
 	}
 
 	return {
+		async flush() {
+			await Promise.all([...queues.values()])
+		},
+
 		append(key: SessionKey, entries: SessionStoreEntry[]) {
 			const file = fileOf(key)
 			const previous = queues.get(file) ?? Promise.resolve()
