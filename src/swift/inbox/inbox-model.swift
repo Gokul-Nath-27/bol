@@ -16,8 +16,8 @@ final class InboxModel: ObservableObject {
 	var onPlayAll: () -> Void = {}
 	var onDismiss: (_ id: String) -> Void = { _ in }
 	var onDismissAll: () -> Void = {}
-	/// Open the task that produced an item, in the Threads window.
-	var onOpen: (_ taskId: String) -> Void = { _ in }
+	/// Open the task that produced an item (by item id), in the Threads window.
+	var onOpen: (_ id: String) -> Void = { _ in }
 	/// Open the updates list (the badge was clicked).
 	var onShowList: () -> Void = {}
 

@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		controller.onStateChange = { [weak self] in self?.controllerChanged() }
 		controller.inboxModel.onShowList = { [weak threads] in MainActor.assumeIsolated { threads?.show(updates: true) }
 		}
-		controller.inboxModel.onOpen = { [weak threads] taskId in
+		controller.onOpenTask = { [weak threads] taskId in
 			MainActor.assumeIsolated { threads?.show(task: taskId) }
 		}
 		updates.onChange = { [weak self] in self?.controllerChanged() }

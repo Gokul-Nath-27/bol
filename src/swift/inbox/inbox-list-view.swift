@@ -96,7 +96,7 @@ private struct InboxRow: View {
 			Spacer(minLength: 8)
 			HStack(spacing: 6) {
 				Button(isUnread ? "Play" : "Play again") { model.onPlay(item.id) }
-				if let taskId = item.taskId { Button("Open") { model.onOpen(taskId) } }
+				if item.taskId != nil { Button("Open") { model.onOpen(item.id) } }
 				if isUnread { Button("Dismiss") { model.onDismiss(item.id) } }
 			}
 			.controlSize(.small)
