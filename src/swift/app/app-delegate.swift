@@ -87,6 +87,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		applyShortcuts(config: config)
 
 		controller.onStateChange = { [weak self] in self?.controllerChanged() }
+		controller.inboxModel.onShowList = { [weak threads] in MainActor.assumeIsolated { threads?.show(updates: true) }
+		}
+		controller.inboxModel.onOpen = { [weak threads] taskId in
+			MainActor.assumeIsolated { threads?.show(task: taskId) }
+		}
 		updates.onChange = { [weak self] in self?.controllerChanged() }
 		updates.isAutomatic = { [weak model] in model?.config.isAutoUpdateEnabled ?? true }
 		updates.isIdle = { [weak self, weak controller] in
@@ -221,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private func controllerChanged() {
 		guard let session else { return }
 		session.icon.update(state: session.controller.state)
+		session.icon.setBadge(count: session.controller.pendingCount)
 		if let menu = session.statusItem.menu, menu.highlightedItem != nil || isMenuOpen { rebuild(menu: menu) }
 	}
 
@@ -396,6 +402,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			menu.addItem(background)
 		}
 
+		// Results waiting to be heard or read
+		let pending = controller.inboxModel.unread
+		if !pending.isEmpty {
+			menu.addItem(.separator())
+			let updates = item(
+				title: "\(controller.inboxModel.title)…", action: #selector(openUpdates),
+				symbol: controller.inboxModel.hasError ? "exclamationmark.triangle" : "tray.full")
+			updates.toolTip = "Open the list. Or say “what did I miss”."
+			menu.addItem(updates)
+			menu.addItem(item(title: "Read My Updates", action: #selector(readUpdates), symbol: "speaker.wave.2"))
+		}
+
 		// Work going on out of sight: the thread, and the tasks it started
 		if controller.isWorkingInBackground || !controller.tasks.isEmpty {
 			menu.addItem(.separator())
@@ -556,6 +574,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	@objc private func openSettings() { session?.settings.show() }
 
 	@MainActor @objc private func openThreads() { session?.threads.show() }
+	@MainActor @objc private func openUpdates() { session?.threads.show(updates: true) }
+	@objc private func readUpdates() { session?.controller.readUpdates() }
 
 	@objc private func openOnboarding() {
 		let config = session?.settings.model.config

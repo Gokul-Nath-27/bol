@@ -42,6 +42,13 @@ final class MenuBarIcon {
 		button?.image = BarsIcon.image(heights: BarsIcon.idle, isDimmed: true)
 	}
 
+	/// How many updates are waiting, next to the icon (nothing when there are none).
+	func setBadge(count: Int) {
+		let text = InboxModel.menuBarText(count: count)
+		button?.title = text.isEmpty ? "" : " " + text
+		button?.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
+	}
+
 	func update(state: Controller.State) {
 		timer?.invalidate()
 		timer = nil

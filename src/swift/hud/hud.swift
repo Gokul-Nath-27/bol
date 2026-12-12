@@ -1557,6 +1557,25 @@ final class HUD {
 		}
 	}
 
+	// MARK: Where small things sit relative to the bar
+
+	/// The bar's frame in screen coordinates while it is showing.
+	var barFrameOnScreen: NSRect? {
+		guard panel.isVisible, model.isVisible, barRect != .zero else { return nil }
+		let f = panel.frame
+		return NSRect(x: f.minX + barRect.minX, y: f.maxY - barRect.maxY, width: barRect.width, height: barRect.height)
+	}
+
+	/// Bottom-left corner for something of `size` that sits just above the bar: above it while it shows, otherwise
+	/// above the spot where it rests (bottom centre of the screen with the pointer).
+	func origin(above size: NSSize) -> NSPoint {
+		if let bar = barFrameOnScreen { return NSPoint(x: bar.midX - size.width / 2, y: bar.maxY - 2) }
+		let mouse = NSEvent.mouseLocation
+		let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+		guard let f = screen?.visibleFrame else { return .zero }
+		return NSPoint(x: f.midX - size.width / 2, y: f.minY + Self.barBottomGap - 10)
+	}
+
 	// MARK: Pointer tracking (clicks outside the bar pass through to apps below)
 
 	private func startTracking() {

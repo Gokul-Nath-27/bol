@@ -70,6 +70,12 @@ struct InboxItem: Codable, Equatable, Identifiable {
 		return a.createdAt < b.createdAt
 	}
 
+	/// What the badge counts: unread, plus the one being read until it has been heard to the end.
+	static func pending(in items: [InboxItem]) -> [InboxItem] {
+		let waiting = unread(in: items)
+		return items.filter { $0.state == .speaking } + waiting
+	}
+
 	/// The unread items, in the order they should be told.
 	static func unread(in items: [InboxItem]) -> [InboxItem] {
 		// Offsets break ties, so items that finished together keep the order they arrived in.
