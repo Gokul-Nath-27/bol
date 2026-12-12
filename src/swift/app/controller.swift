@@ -88,6 +88,8 @@ final class Controller {
 	var onBrainState: ((BrainState) -> Void)?
 	var onMCPStatus: ((MCPStatusReport) -> Void)?
 	var onSkills: (([BrainBridge.Skill]) -> Void)?
+	/// Show a task in the Threads window (the updates list's Open).
+	var onOpenTask: ((String) -> Void)?
 	/// An MCP sign-in started (`isWaiting`) or ended, for Settings.
 	var onMCPSignIn: ((_ name: String, _ isWaiting: Bool) -> Void)?
 
@@ -145,6 +147,8 @@ final class Controller {
 	private var lastSkipAt = Date.distantPast
 	/// The item being read aloud right now, and when it started.
 	private var speakingItemId: String?
+	/// The last item that was read aloud (or cut off), for "skip" and "read it again".
+	private var lastSpokenItemId: String?
 	private var speakingStartedAt = Date()
 	/// Re-runs the drain every second, so an item can't wait on a state change that never comes.
 	private var drainWatchdog: Timer?
@@ -173,6 +177,7 @@ final class Controller {
 		inboxModel.onPlay = { [weak self] id in self?.play(item: id) }
 		inboxModel.onPlayAll = { [weak self] in self?.readUpdates() }
 		inboxModel.onDismiss = { [weak self] id in self?.dismiss(item: id) }
+		inboxModel.onOpen = { [weak self] id in self?.open(item: id) }
 		inboxModel.onDismissAll = { [weak self] in self?.clearUpdates() }
 		hud.model.inputLevel = { [weak self] in self?.audio.level ?? 0 }
 		hud.model.outputLevel = { [weak self] in self?.speaker.level ?? 0 }
@@ -950,6 +955,9 @@ final class Controller {
 				}
 				return
 			}
+			if let command = Intent.inboxCommand(text: text), handle(inboxCommand: command) {
+				return
+			}
 			if Intent.isBackgroundCommand(text: text) {
 				sendToBackground()
 				return
@@ -1203,12 +1211,64 @@ final class Controller {
 		drain(source: "play")
 	}
 
+	/// "Open" on an update: read on screen, in its task's thread, which counts as read.
+	func open(item id: String) {
+		guard let item = store.item(id: id), let taskId = item.taskId else { return }
+		if item.state == .unread { store.update(id: id) { $0.state = .heard } }
+		asked.remove(id)
+		Log.info(message: "inbox: opened \(id) [\(item.name)] in the Threads window")
+		onOpenTask?(taskId)
+	}
+
 	/// "Dismiss" on an update: it leaves the unread list and stays in the history.
 	func dismiss(item id: String) {
 		if speakingItemId == id { stopSpeaking(as: .skipped) }
 		store.update(id: id) { $0.state = .dismissed }
 		asked.remove(id)
 		Log.info(message: "inbox: dismissed \(id)")
+	}
+
+	/// A spoken command about the inbox. False means it isn't one in this moment ("skip" with nothing queued is
+	/// just a word), so it goes on as a request.
+	private func handle(inboxCommand command: Intent.InboxCommand) -> Bool {
+		switch command {
+		case .whatDidIMiss:
+			goIdle()
+			readUpdates()
+		case .skip:
+			guard speakingItemId != nil || !store.pending.isEmpty || lastSpokenItemId != nil else { return false }
+			goIdle()
+			skipItem()
+		case .clear:
+			goIdle()
+			clearUpdates()
+		case .readAgain:
+			guard let id = lastSpokenItemId, store.item(id: id) != nil else { return false }
+			goIdle()
+			play(item: id)
+		}
+		return true
+	}
+
+	/// "Skip": passes over what was being read (or was just interrupted) and goes to the next update.
+	func skipItem() {
+		if case .speaking = state, speakingItemId != nil {
+			stopSpeaking(as: .skipped)
+		} else if let id = lastSpokenItemId, store.item(id: id)?.state == .unread {
+			store.update(id: id) { $0.state = .skipped }
+		}
+		isQueueHeld = false
+		drainPausedUntil = .distantPast
+		if let next = store.unread.first {
+			asked.insert(next.id)
+			Log.info(message: "inbox: skip -> \(next.id)")
+			goIdle()
+			drain(source: "skip")
+		} else {
+			Log.info(message: "inbox: skip: nothing else waiting")
+			hud.notice(title: "That was the last one", icon: "tray", hideAfter: 1.6)
+			goIdle(lingerSeconds: 1.6)
+		}
 	}
 
 	/// "Clear updates": every unread update is dismissed (recoverable from the history).
@@ -1290,6 +1350,7 @@ final class Controller {
 	private func speakItem(id: String) {
 		guard let item = store.item(id: id) else { return }
 		store.update(id: id) { $0.state = .speaking }
+		lastSpokenItemId = id
 		Log.info(message: "inbox: speak \(id) [\(item.name)] unread=\(unreadItems.count)")
 		playEarcon(item.isError ? .error : .item)
 		lastPrompt = item.name
@@ -1336,12 +1397,13 @@ final class Controller {
 		if Self.isSpeechFaked { Log.info(message: "earcon: \(earcon)") } else { earcon.play() }
 	}
 
-	/// Silent mode: the result is shown, never spoken.
+	/// Silent mode (or results not read aloud): the result chimes, shows on the bar, and stays unread in the badge.
 	private func showSilently(item id: String) {
 		guard let item = store.item(id: id) else { return }
-		store.update(id: id) { $0.state = .heard }
-		Log.info(message: "inbox: shown silently \(id) [\(item.name)]")
-		NSSound(named: "Glass")?.play()
+		// Chime and badge: it stays unread, and waits for you to open, play or dismiss it.
+		announced.insert(id)
+		Log.info(message: "inbox: quiet: chime and badge only \(id) [\(item.name)]")
+		playEarcon(.launch)
 		let reply = SpeechText.cleaned(text: item.text)
 		lastReply = reply
 		lastReplyText = item.text
@@ -1631,6 +1693,52 @@ enum Intent {
 	private static func normalized(text: String) -> String {
 		text.lowercased().components(separatedBy: CharacterSet.alphanumerics.union(.whitespaces).inverted).joined()
 			.split(separator: " ").joined(separator: " ")
+	}
+
+	/// Spoken commands about the updates waiting for you.
+	enum InboxCommand: Equatable {
+		/// "What did I miss", "read my updates": every unread one is read out.
+		case whatDidIMiss
+		/// "Skip": on to the next.
+		case skip
+		/// "Clear updates": dismiss them all.
+		case clear
+		/// "Read it again": the last one, from the start.
+		case readAgain
+	}
+
+	/// The whole utterance is one of the inbox commands. A request that merely contains these words isn't.
+	static func inboxCommand(text: String) -> InboxCommand? {
+		let words = normalized(text: text)
+		let lead = "^(ok |okay |please |hey |bol )*"
+		let tail = "( please| bol| now| thanks)*$"
+		let patterns: [(InboxCommand, String)] = [
+			(
+				.whatDidIMiss,
+				lead
+					+ "(what did i miss|what have i missed|what did i miss while i was (away|gone|out|busy)|do i have any updates|any updates|(read|play|tell me|give me|show me) (me )?(my |the |any |all )?(new |unread )?(updates|notifications|results)( to me| out)?|read (them|everything|it all) (to me|out|out loud)|updates)"
+					+ tail
+			),
+			(
+				.skip,
+				lead
+					+ "(skip|skip (it|this|that|this one|that one|this update)|next|next one|next update|next item|skip to the next( one)?)"
+					+ tail
+			),
+			(
+				.clear,
+				lead
+					+ "((clear|dismiss|delete|clear out|dismiss all|clear all)( of)?( all)?( my| the| these| those)?( all)?( updates| notifications| results| unread| inbox| the inbox)|mark (them|all|everything|all of them|my updates) (as )?read)"
+					+ tail
+			),
+			(
+				.readAgain,
+				lead
+					+ "(read (it|that|this|that one|the last (one|update|result)) (again|one more time|once more)|play (it|that|that one) again|say that update again|read the last update)"
+					+ tail
+			),
+		]
+		return patterns.first { words.range(of: $0.1, options: .regularExpression) != nil }?.0
 	}
 
 	/// What you said back to "Three tasks finished… want them one by one?".
