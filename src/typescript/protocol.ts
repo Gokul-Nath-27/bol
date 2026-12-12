@@ -6,7 +6,7 @@
 //                    | {type:"forgetThread", sessionId}: the user deleted that thread (and its tasks)
 //                    | {type:"setModel", model}: Settings picked another model; live sessions and new tasks use it
 // stdout (to app):   {type:"ready"} | {type:"tool", name, summary} | {type:"text", text}
-//                    | {type:"result", text, isError, isInterrupted?, isDelegated?}
+//                    | {type:"result", text, isError, resultId, isInterrupted?, isDelegated?}
 //                    | {type:"screen", reason} | {type:"log", msg}
 //                    | {type:"idle", seq} | {type:"control", id, action}
 //                    | {type:"mcpStatus", servers: [{name, status, error, source, tools}], problems: [{name, error}]}

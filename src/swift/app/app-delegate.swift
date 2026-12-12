@@ -214,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	func applicationWillTerminate(_ notification: Notification) {
+		session?.controller.recordStoppedTasks(because: "Bol quit")
 		session?.controller.brain.stop()
 	}
 

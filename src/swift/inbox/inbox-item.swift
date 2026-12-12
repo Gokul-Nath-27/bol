@@ -67,13 +67,18 @@ struct InboxItem: Codable, Equatable, Identifiable {
 	/// Highest priority first, then in the order they finished.
 	static func isOrderedBefore(_ a: InboxItem, _ b: InboxItem) -> Bool {
 		if a.priority != b.priority { return a.priority > b.priority }
-		if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-		return a.id < b.id
+		return a.createdAt < b.createdAt
 	}
 
 	/// The unread items, in the order they should be told.
 	static func unread(in items: [InboxItem]) -> [InboxItem] {
-		items.filter(\.isUnread).sorted(by: isOrderedBefore)
+		// Offsets break ties, so items that finished together keep the order they arrived in.
+		items.enumerated().filter { $1.isUnread }
+			.sorted {
+				isOrderedBefore($0.element, $1.element)
+					|| (!isOrderedBefore($1.element, $0.element) && $0.offset < $1.offset)
+			}
+			.map(\.element)
 	}
 }
 
