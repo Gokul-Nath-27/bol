@@ -1196,6 +1196,7 @@ final class HUD {
 		panel.isOpaque = false
 		panel.hasShadow = false  // the bar draws its own shadow
 		panel.ignoresMouseEvents = true
+		panel.isMovableByWindowBackground = true  // drag the bar by any part that isn't a control or the text field
 		panel.hidesOnDeactivate = false
 		panel.becomesKeyOnlyIfNeeded = true
 		panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
