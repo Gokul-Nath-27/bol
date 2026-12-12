@@ -4,7 +4,7 @@ import Testing
 @testable import Bol
 
 @Suite struct PlanUsageTests {
-	@Test func leavesOutTheCurrentSession() {
+	@Test func listsTheCurrentSessionFirst() {
 		let limits = PlanUsage.parse(object: [
 			"limits": [
 				["kind": "session", "group": "session", "percent": 40],
@@ -15,15 +15,15 @@ import Testing
 				],
 			]
 		])
-		#expect(limits.map(\.title) == ["Weekly · all models", "Weekly · Opus"])
+		#expect(limits.map(\.title) == ["Current session", "Weekly · all models", "Weekly · Opus"])
 	}
 
-	@Test func leavesItOutOfOlderResponsesToo() {
+	@Test func readsTheSessionInOlderResponsesToo() {
 		let limits = PlanUsage.parse(object: [
 			"five_hour": ["utilization": 55], "seven_day": ["utilization": 20], "seven_day_opus": NSNull(),
 		])
-		#expect(limits.map(\.title) == ["Weekly · all models"])
-		#expect(!PlanUsage.parse(object: ["five_hour": NSNull()]).contains { $0.title.contains("session") })
+		#expect(limits.map(\.title) == ["Current session", "Weekly · all models"])
+		#expect(PlanUsage.parse(object: ["five_hour": NSNull()]).isEmpty)
 	}
 
 	private func accounts() throws -> ClaudeAccounts {
