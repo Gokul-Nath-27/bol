@@ -154,15 +154,13 @@ enum PlanUsage {
 			let group = limit["group"] as? String ?? ""
 			let model = ((limit["scope"] as? [String: Any])?["model"] as? [String: Any])?["display_name"] as? String
 			let isSession = group == "session" || group == "five_hour"
-			// The all-models 5-hour session isn't shown: plan usage lists the weekly and per-model limits.
-			if isSession, model == nil { continue }
 			let title: String
 			let subtitle: String
 			if group == "weekly" {
 				title = model.map { "Weekly · \($0)" } ?? "Weekly · all models"
 				subtitle = "Resets every 7 days"
 			} else if isSession {
-				title = "Session · \(model ?? "all models")"
+				title = model.map { "Session · \($0)" } ?? "Current session"
 				subtitle = "5-hour window"
 			} else {
 				title = model ?? kind.replacingOccurrences(of: "_", with: " ").capitalized
@@ -178,6 +176,7 @@ enum PlanUsage {
 		// Older responses: top-level windows.
 		if limits.isEmpty {
 			let windows = [
+				("five_hour", "Current session", "5-hour window"),
 				("seven_day", "Weekly · all models", "Resets every 7 days"),
 				("seven_day_opus", "Weekly · Opus", "Resets every 7 days"),
 				("seven_day_sonnet", "Weekly · Sonnet", "Resets every 7 days"),
@@ -194,7 +193,8 @@ enum PlanUsage {
 						resetsAt: date(value: window["resets_at"]), isActive: true))
 			}
 		}
-		return limits
+		// The 5-hour session reads first, above the weekly limits.
+		return limits.filter { $0.subtitle == "5-hour window" } + limits.filter { $0.subtitle != "5-hour window" }
 	}
 
 	static func resetText(date: Date?) -> String {
