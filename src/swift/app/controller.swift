@@ -127,6 +127,9 @@ final class Controller {
 	private var requestSeq = 0
 	/// Background results and questions that arrived mid-conversation, spoken once Bol is free (see `drain`).
 	private let store = InboxStore(file: Constants.inboxFile)
+	/// What the badge, the menu bar and the updates list show.
+	let inboxModel = InboxModel.shared
+	private(set) lazy var badge = InboxBadge(model: inboxModel, hud: hud)
 	private var inbox: [InboxItem] { store.items }
 	/// You pressed Esc twice in a row: the queue waits until you ask for it.
 	private var isQueueHeld = false
@@ -166,6 +169,11 @@ final class Controller {
 	init(config: Config) {
 		self.config = config
 		brain = BrainBridge(config: config)
+		store.onChange = { [weak self] in self?.inboxChanged() }
+		inboxModel.onPlay = { [weak self] id in self?.play(item: id) }
+		inboxModel.onPlayAll = { [weak self] in self?.readUpdates() }
+		inboxModel.onDismiss = { [weak self] id in self?.dismiss(item: id) }
+		inboxModel.onDismissAll = { [weak self] in self?.clearUpdates() }
 		hud.model.inputLevel = { [weak self] in self?.audio.level ?? 0 }
 		hud.model.outputLevel = { [weak self] in self?.speaker.level ?? 0 }
 		hud.model.isSilent = config.isSilentMode
@@ -213,6 +221,7 @@ final class Controller {
 		brain.start()
 		startDrainWatchdog()
 		goIdle()
+		inboxChanged()
 		announceItemsFromBefore()
 		Log.info(message: "bol: ready")
 		AVCaptureDevice.requestAccess(for: .audio) { isGranted in
@@ -262,7 +271,7 @@ final class Controller {
 
 	/// One line for logs and scripted tests.
 	var debugDescription: String {
-		"state=\(state) task=\(brainTask) shown=\(isThreadShown) tasks=\(tasks.count) unread=\(unreadItems.count) held=\(isQueueHeld) listening=\(listening != nil) speech=\(speech != nil) mic=\(audio.isRunning)"
+		"state=\(state) task=\(brainTask) shown=\(isThreadShown) tasks=\(tasks.count) unread=\(unreadItems.count) pending=\(pendingCount) held=\(isQueueHeld) badge=\(badge.isVisible) bar=\(hud.model.isVisible) listening=\(listening != nil) speech=\(speech != nil) mic=\(audio.isRunning)"
 	}
 
 	/// The request on screen can be moved out of sight.
@@ -1169,8 +1178,60 @@ final class Controller {
 			detail: "Say \"what did I miss\" to hear them", icon: "tray.full", hideAfter: 6)
 	}
 
+	/// The badge, the menu bar and the list follow the store.
+	private func inboxChanged() {
+		inboxModel.unread = store.pending
+		inboxModel.history = store.history
+		badge.refresh()
+		onStateChange?()
+	}
+
+	/// "Play" on an update: read it now (again, if it was heard), whatever else is holding the queue back.
+	func play(item id: String) {
+		guard let item = store.item(id: id) else { return }
+		Log.info(message: "inbox: play \(id) [\(item.name)]")
+		if item.state != .unread, item.state != .speaking {
+			store.update(id: id) {
+				$0.state = .unread
+				$0.needsReplay = false
+			}
+		}
+		asked.insert(id)
+		isQueueHeld = false
+		drainPausedUntil = .distantPast
+		if case .speaking = state, speakingItemId != id { stopSpeaking() }
+		drain(source: "play")
+	}
+
+	/// "Dismiss" on an update: it leaves the unread list and stays in the history.
+	func dismiss(item id: String) {
+		if speakingItemId == id { stopSpeaking(as: .skipped) }
+		store.update(id: id) { $0.state = .dismissed }
+		asked.remove(id)
+		Log.info(message: "inbox: dismissed \(id)")
+	}
+
+	/// "Clear updates": every unread update is dismissed (recoverable from the history).
+	func clearUpdates() {
+		let count = store.pending.count
+		if case .speaking = state, speakingItemId != nil { stopSpeaking(as: .skipped) }
+		store.dismissAllUnread()
+		asked = []
+		summaryIds = []
+		isQueueHeld = false
+		Log.info(message: "inbox: cleared \(count) update(s)")
+		if state == .idle, count > 0 {
+			hud.notice(
+				title: count == 1 ? "Cleared 1 update" : "Cleared \(count) updates", detail: "They stay under Earlier",
+				icon: "tray", hideAfter: 1.8)
+		}
+	}
+
 	/// Unread items, in the order they will be told.
 	var unreadItems: [InboxItem] { InboxItem.unread(in: inbox) }
+
+	/// Waiting for you, including the one being read: what the badge says.
+	var pendingCount: Int { store.pending.count }
 
 	private func drainContext() -> DrainContext {
 		let voice: DrainVoice

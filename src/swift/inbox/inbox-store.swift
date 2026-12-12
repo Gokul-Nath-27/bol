@@ -7,6 +7,8 @@ final class InboxStore {
 	/// Items in the order they arrived.
 	private(set) var items: [InboxItem] = []
 	private let file: URL?
+	/// Called after every change (the badge and lists refresh from it).
+	var onChange: (() -> Void)?
 	private var indexById: [String: Int] = [:]
 
 	/// Settled items older than this drop out of the list; unread ones never do.
@@ -30,6 +32,9 @@ final class InboxStore {
 
 	var unread: [InboxItem] { InboxItem.unread(in: items) }
 
+	/// Unread, plus the one being read right now: what the badge counts.
+	var pending: [InboxItem] { InboxItem.pending(in: items) }
+
 	/// Items that aren't unread, newest first: what the list shows under "Earlier".
 	var history: [InboxItem] { items.filter { !$0.isUnread }.sorted { $0.createdAt > $1.createdAt } }
 
@@ -49,6 +54,7 @@ final class InboxStore {
 		indexById[item.id] = items.count
 		items.append(item)
 		append(item)
+		onChange?()
 		return true
 	}
 
@@ -57,6 +63,7 @@ final class InboxStore {
 		guard let i = indexById[id] else { return }
 		change(&items[i])
 		append(items[i])
+		onChange?()
 	}
 
 	/// Dismisses every unread item (they stay in the history).
