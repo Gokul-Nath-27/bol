@@ -132,6 +132,10 @@ final class Controller {
 	private var isQueueHeld = false
 	/// Unread items Bol already told you about (at launch): they wait for you to ask.
 	private var announced = Set<String>()
+	/// The tasks a summary just told you about: "yes" reads them.
+	private var summaryIds: [String] = []
+	/// Updates you asked to hear ("what did I miss"): read aloud even in silent mode.
+	private var asked = Set<String>()
 	/// No new item starts before this (a pause between items, or after Stop).
 	private var drainPausedUntil = Date.distantPast
 	/// When Esc last skipped something being spoken.
@@ -338,6 +342,7 @@ final class Controller {
 	/// works out of sight and comes back when it's done or has a question.
 	private func sendToThread(text: String, isShown: Bool) {
 		NSSound(named: "Pop")?.play()
+		summaryIds = []  // a new request: the summary's question is no longer being asked
 		let files = pendingFiles
 		pendingFiles = []
 		hud.model.attachments = files  // shown with the request while Bol works on it
@@ -921,6 +926,21 @@ final class Controller {
 				}
 				return
 			}
+			if !summaryIds.isEmpty, let reply = Intent.summaryReply(text: text) {
+				switch reply {
+				case .readThem:
+					goIdle()
+					readUpdates()
+				case .later:
+					summaryIds = []
+					Log.info(message: "inbox: summary left for later")
+					hud.notice(
+						title: "Okay, they'll wait", detail: "They stay in your updates", icon: "tray.full",
+						hideAfter: 1.8)
+					goIdle(lingerSeconds: 1.8)
+				}
+				return
+			}
 			if Intent.isBackgroundCommand(text: text) {
 				sendToBackground()
 				return
@@ -1143,7 +1163,7 @@ final class Controller {
 		let recent = waiting.filter { now.timeIntervalSince($0.createdAt) < Constants.launchAnnounceSeconds }
 		guard !recent.isEmpty else { return }
 		Log.info(message: "inbox: \(recent.count) unread from before the launch (\(waiting.count) in all)")
-		NSSound(named: "Glass")?.play()
+		playEarcon(.launch)
 		hud.notice(
 			title: recent.count == 1 ? "You have 1 update from before" : "You have \(recent.count) updates from before",
 			detail: "Say \"what did I miss\" to hear them", icon: "tray.full", hideAfter: 6)
@@ -1163,8 +1183,11 @@ final class Controller {
 		case .speaking: voice = .speaking
 		}
 		return DrainContext(
-			voice: voice, isTyping: hud.isTakingKeys, isHeld: isQueueHeld, isSilent: config.isSilentMode,
-			now: Date(), pausedUntil: drainPausedUntil, announced: announced)
+			voice: voice, isTyping: hud.isTakingKeys, isHeld: isQueueHeld,
+			isSilent: config.isSilentMode || !config.speaksResults,
+			now: Date(), pausedUntil: drainPausedUntil, announced: announced,
+			summaryThreshold: max(2, config.resultSummaryThreshold),
+			speechWindow: TimeInterval(max(1, config.resultSpeechMinutes)) * 60, asked: asked)
 	}
 
 	/// Starts the next unread item if Bol is free. Run on every state change and by the watchdog.
@@ -1183,6 +1206,8 @@ final class Controller {
 		case .speak(let id):
 			if source == "watchdog" { Log.info(message: "inbox: watchdog started \(id): a state change was missed") }
 			speakItem(id: id)
+		case .speakSummary(let ids):
+			speakSummary(ids: ids)
 		case .showSilently(let id):
 			showSilently(item: id)
 		}
@@ -1205,10 +1230,49 @@ final class Controller {
 		guard let item = store.item(id: id) else { return }
 		store.update(id: id) { $0.state = .speaking }
 		Log.info(message: "inbox: speak \(id) [\(item.name)] unread=\(unreadItems.count)")
+		playEarcon(item.isError ? .error : .item)
 		lastPrompt = item.name
 		speak(
 			text: InboxSpeech.spokenText(item: item), display: item.text, item: id,
 			then: config.isFollowUpEnabled ? .followUp : nil)
+	}
+
+	/// Three or more results at once: how many, and which tasks. The items stay unread (and listed) until you ask.
+	private func speakSummary(ids: [String]) {
+		let items = ids.compactMap { store.item(id: $0) }
+		guard !items.isEmpty else { return }
+		announced.formUnion(ids)
+		summaryIds = ids
+		Log.info(message: "inbox: summary of \(ids.count): \(items.map(\.name).joined(separator: ", "))")
+		playEarcon(.item)
+		lastPrompt = "Updates"
+		let lines = items.map { "\($0.name): \(InboxSpeech.firstClause(text: $0.text))" }.joined(separator: "\n")
+		speak(
+			text: InboxSpeech.summarySentence(items: items), display: lines,
+			then: config.isFollowUpEnabled ? .followUp : nil)
+	}
+
+	/// Reads every unread update, newest last ("what did I miss", "yes" after a summary, the badge's Play).
+	func readUpdates() {
+		let waiting = store.unread
+		Log.info(message: "inbox: read updates, \(waiting.count) unread")
+		isQueueHeld = false
+		summaryIds = []
+		drainPausedUntil = .distantPast
+		guard !waiting.isEmpty else {
+			if state == .idle {
+				hud.notice(title: "Nothing new", detail: "No updates waiting", icon: "tray", hideAfter: 1.8)
+			}
+			return
+		}
+		if state != .idle { stopSpeaking() }
+		// Asked for: read them even in a quiet mode, one by one.
+		asked.formUnion(waiting.map(\.id))
+		drain(source: "asked")
+	}
+
+	private func playEarcon(_ earcon: Earcon) {
+		if Self.isSpeechFaked { Log.info(message: "earcon: \(earcon)") } else { earcon.play() }
 	}
 
 	/// Silent mode: the result is shown, never spoken.
@@ -1506,6 +1570,23 @@ enum Intent {
 	private static func normalized(text: String) -> String {
 		text.lowercased().components(separatedBy: CharacterSet.alphanumerics.union(.whitespaces).inverted).joined()
 			.split(separator: " ").joined(separator: " ")
+	}
+
+	/// What you said back to "Three tasks finished… want them one by one?".
+	enum SummaryReply: Equatable {
+		case readThem
+		case later
+	}
+
+	static func summaryReply(text: String) -> SummaryReply? {
+		let words = normalized(text: text)
+		let yes =
+			"^(ok |okay |please |bol )*(yes|yeah|yep|yup|sure|go ahead|go on|do it|read (them|it|those|all)( out)?|one by one|read them one by one|yes please|that would be great|why not)( please| one by one| bol| now)*$"
+		let later =
+			"^(ok |okay |please |bol )*(later|not now|no|nope|not yet|no thanks|no thank you|maybe later|hold (them|on)|leave (them|it)( for later| alone)?|skip (them|it)|dismiss them|i will check later)( please| for now| bol| thanks)*$"
+		if words.range(of: yes, options: .regularExpression) != nil { return .readThem }
+		if words.range(of: later, options: .regularExpression) != nil { return .later }
+		return nil
 	}
 
 	/// The whole utterance is a stop phrase ("stop", "never mind that"). A request that merely starts

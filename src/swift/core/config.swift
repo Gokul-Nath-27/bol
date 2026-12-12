@@ -19,6 +19,12 @@ struct Config: Codable, Equatable {
 	var endOfSpeechSeconds = 1.4
 	/// Show replies in the voice bar without speaking them.
 	var isSilentMode = false
+	/// Task results are read out as they finish; off, they only chime and wait in the inbox.
+	var speaksResults = true
+	/// This many unread results at once are summarised ("Three tasks finished…") instead of read one by one.
+	var resultSummaryThreshold = 3
+	/// A result is read out unasked for this long after it arrives (minutes); after that it only waits in the inbox.
+	var resultSpeechMinutes = 30
 	/// What other apps' sound does while Bol listens or speaks.
 	var otherAudio = OtherAudioBehavior.lower
 	/// What `lower` takes other apps down to: a share of their volume.

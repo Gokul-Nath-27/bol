@@ -107,9 +107,68 @@ enum InboxSpeech {
 		return String(line[..<end]).trimmingCharacters(in: .whitespaces)
 	}
 
-	/// What the speaker reads for `item`.
+	/// What the speaker reads for `item`: an error as one short clause, a long result as its first sentences.
 	static func spokenText(item: InboxItem) -> String {
-		item.isError ? errorSentence(item: item) : item.text
+		item.isError ? errorSentence(item: item) : capped(text: item.text)
+	}
+
+	/// Results up to this many words are read whole.
+	static let wholeResultWords = 30
+	/// A longer one is read as its first sentences, never more than this many words (about 25 seconds), then
+	/// pointed at the screen.
+	static let maxSpokenWords = 65
+	static let maxSpokenSentences = 2
+	static let onScreenNote = "The full text is on screen."
+
+	/// A long result as speech: its first sentence or two, with code and links left out, and a note that the
+	/// rest is on screen. The bar, the thread and the inbox always keep the full text.
+	static func capped(text: String) -> String {
+		var plain = SpeechText.cleaned(text: text)
+		plain = plain.replacingOccurrences(of: "https?://\\S+", with: "", options: .regularExpression)
+		plain = plain.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+			.trimmingCharacters(in: .whitespaces)
+		let words = plain.split(whereSeparator: \.isWhitespace)
+		guard words.count > wholeResultWords else { return plain }
+		var sentences: [String] = []
+		plain.enumerateSubstrings(in: plain.startIndex..., options: .bySentences) { sentence, _, _, _ in
+			if let sentence = sentence?.trimmingCharacters(in: .whitespaces), !sentence.isEmpty {
+				sentences.append(sentence)
+			}
+		}
+		var spoken: [String] = []
+		var count = 0
+		for sentence in sentences.prefix(maxSpokenSentences) {
+			let n = sentence.split(whereSeparator: \.isWhitespace).count
+			if count + n > maxSpokenWords {
+				if spoken.isEmpty { spoken.append(words.prefix(maxSpokenWords).joined(separator: " ") + "…") }
+				break
+			}
+			spoken.append(sentence)
+			count += n
+		}
+		return (spoken + [onScreenNote]).joined(separator: " ")
+	}
+
+	/// "Three tasks finished: Icon, Report and Slides. Want them one by one?"
+	static func summarySentence(items: [InboxItem]) -> String {
+		let names = items.map(\.name)
+		let listed = names.prefix(3).map { String($0) }
+		let list: String
+		if names.count > 3 {
+			list = listed.joined(separator: ", ") + " and \(names.count - 3) more"
+		} else if listed.count > 1 {
+			list = listed.dropLast().joined(separator: ", ") + " and " + listed[listed.count - 1]
+		} else {
+			list = listed.first ?? ""
+		}
+		return "\(countWord(items.count)) tasks finished: \(list). Want them one by one?"
+	}
+
+	private static func countWord(_ n: Int) -> String {
+		let words = [
+			"Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+		]
+		return n < words.count ? words[n] : "\(n)"
 	}
 
 	/// Rough reading time, for working out how much of an interrupted item was heard.

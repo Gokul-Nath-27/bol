@@ -120,3 +120,164 @@ import Testing
 		#expect(drainDecision(context: context, queue: queue) == .wait)
 	}
 }
+
+@Suite struct InboxSummaryTests {
+	private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+	private func item(
+		_ id: String, name: String? = nil, error: Bool = false, age: TimeInterval = 10, text: String = "Done."
+	)
+		-> InboxItem
+	{
+		InboxItem(
+			id: id, taskId: "t-\(id)", name: name ?? id, text: text, isError: error,
+			createdAt: t0.addingTimeInterval(-age))
+	}
+
+	private func context(_ change: (inout DrainContext) -> Void = { _ in }) -> DrainContext {
+		var context = DrainContext(voice: .idle, now: t0)
+		change(&context)
+		return context
+	}
+
+	@Test func threeResultsAreSummarisedAndTwoAreReadInOrder() {
+		let three = [item("a", age: 30), item("b", age: 20), item("c", age: 10)]
+		#expect(drainDecision(context: context(), queue: three) == .speakSummary(ids: ["a", "b", "c"]))
+		let two = Array(three.prefix(2))
+		#expect(drainDecision(context: context(), queue: two) == .speak(id: "a"))
+	}
+
+	@Test func fiveAtOnceSpeakAsOneSummaryListingEveryone() {
+		let five = (0..<5).map { item("t\($0)", age: Double(50 - $0)) }
+		#expect(drainDecision(context: context(), queue: five) == .speakSummary(ids: five.map(\.id)))
+	}
+
+	@Test func thresholdIsConfigurable() {
+		let two = [item("a", age: 30), item("b", age: 20)]
+		#expect(
+			drainDecision(context: context { $0.summaryThreshold = 2 }, queue: two) == .speakSummary(ids: ["a", "b"]))
+		let three = [item("a", age: 30), item("b", age: 20), item("c", age: 10)]
+		#expect(drainDecision(context: context { $0.summaryThreshold = 4 }, queue: three) == .speak(id: "a"))
+	}
+
+	@Test func anErrorIsSpokenFirstThenTheRestAreSummarised() {
+		let queue = [item("a", age: 30), item("b", age: 20), item("c", age: 10), item("boom", error: true, age: 1)]
+		#expect(drainDecision(context: context(), queue: queue) == .speak(id: "boom"))
+		let after = Array(queue.dropLast())
+		#expect(drainDecision(context: context(), queue: after) == .speakSummary(ids: ["a", "b", "c"]))
+	}
+
+	@Test func aSummarisedItemWaitsUntilAskedFor() {
+		let three = [item("a", age: 30), item("b", age: 20), item("c", age: 10)]
+		#expect(drainDecision(context: context { $0.announced = ["a", "b", "c"] }, queue: three) == .wait)
+		let asked = context {
+			$0.announced = ["a", "b", "c"]
+			$0.asked = ["a", "b", "c"]
+		}
+		#expect(drainDecision(context: asked, queue: three) == .speak(id: "a"))
+	}
+
+	@Test func aResultOlderThanTheWindowIsBadgeOnlyButAnErrorNeverExpires() {
+		let stale = item("stale", age: 31 * 60)
+		let fresh = item("fresh", age: 29 * 60)
+		let oldError = item("old-error", error: true, age: 3 * 3600)
+		#expect(drainDecision(context: context(), queue: [stale]) == .wait)
+		#expect(drainDecision(context: context(), queue: [stale, fresh]) == .speak(id: "fresh"))
+		#expect(drainDecision(context: context(), queue: [stale, oldError]) == .speak(id: "old-error"))
+	}
+
+	@Test func staleResultsDoNotCountTowardsASummary() {
+		let queue = [item("s1", age: 2 * 3600), item("s2", age: 2 * 3600), item("a", age: 20), item("b", age: 10)]
+		#expect(drainDecision(context: context(), queue: queue) == .speak(id: "a"))
+	}
+
+	@Test func askingForUpdatesReadsThemWhateverHoldsTheQueue() {
+		let stale = [item("s1", age: 5 * 3600), item("s2", age: 4 * 3600)]
+		let held = context {
+			$0.isHeld = true
+			$0.isSilent = true
+			$0.asked = ["s1", "s2"]
+		}
+		#expect(drainDecision(context: held, queue: stale) == .speak(id: "s1"))
+		// ...but never over someone who is talking or typing.
+		var busy = held
+		busy.voice = .listening
+		#expect(drainDecision(context: busy, queue: stale) == .wait)
+		busy.voice = .idle
+		busy.isTyping = true
+		#expect(drainDecision(context: busy, queue: stale) == .wait)
+	}
+
+	@Test func aHoldKeepsEverythingUnreadButWaiting() {
+		let held = context { $0.isHeld = true }
+		#expect(drainDecision(context: held, queue: [item("a")]) == .wait)
+	}
+
+	@Test func silentModeShowsTheOldestFreshOne() {
+		let queue = [item("a", age: 20), item("b", age: 10)]
+		#expect(drainDecision(context: context { $0.isSilent = true }, queue: queue) == .showSilently(id: "a"))
+	}
+
+	@Test func summarySentenceNamesTheTasks() {
+		func items(_ names: [String]) -> [InboxItem] { names.map { InboxItem(name: $0, text: "x") } }
+		#expect(
+			InboxSpeech.summarySentence(items: items(["Icon", "Report", "Slides"]))
+				== "Three tasks finished: Icon, Report and Slides. Want them one by one?")
+		#expect(
+			InboxSpeech.summarySentence(items: items(["A", "B", "C", "D", "E"]))
+				== "Five tasks finished: A, B, C and 2 more. Want them one by one?")
+		#expect(
+			InboxSpeech.summarySentence(items: items(Array(repeating: "X", count: 14))).hasPrefix("14 tasks finished"))
+	}
+
+	@Test(arguments: [
+		"Yes", "yeah", "Yes please", "go ahead", "one by one", "Read them", "sure", "OK read them one by one",
+	])
+	func yesAfterASummaryReadsThem(text: String) {
+		#expect(Intent.summaryReply(text: text) == .readThem)
+	}
+
+	@Test(arguments: ["later", "Not now", "no", "no thanks", "leave them", "maybe later", "hold on"])
+	func laterAfterASummaryHoldsThem(text: String) {
+		#expect(Intent.summaryReply(text: text) == .later)
+	}
+
+	@Test(arguments: ["what's the weather", "yes and open Notes", "no I mean the other one", "read my email"])
+	func anythingElseIsARequest(text: String) {
+		#expect(Intent.summaryReply(text: text) == nil)
+	}
+
+	@Test func aLongResultSpeaksItsFirstSentencesAndPointsAtTheScreen() {
+		let long =
+			"I rewrote the icon set and exported every size. The app now uses the new set in all three places. "
+			+ "Then I updated the README with screenshots. Finally I ran the full test suite and it passed twice. See https://example.com/long/link for more detail on the exports."
+		let spoken = InboxSpeech.capped(text: long)
+		#expect(
+			spoken
+				== "I rewrote the icon set and exported every size. The app now uses the new set in all three places. The full text is on screen."
+		)
+		#expect(!spoken.contains("http"))
+	}
+
+	@Test func aShortResultIsReadWhole() {
+		#expect(InboxSpeech.capped(text: "Saved it to Downloads.") == "Saved it to Downloads.")
+		let threeShort = "Done. Saved to Downloads. Opened it."
+		#expect(InboxSpeech.capped(text: threeShort) == threeShort)
+	}
+
+	@Test func codeAndLinksAreNeverReadAloud() {
+		let text =
+			"Here is the fix:\n```swift\nlet x = 1\n```\nIt is in the file now. "
+			+ String(repeating: "More words follow. ", count: 12)
+		let spoken = InboxSpeech.capped(text: text)
+		#expect(!spoken.contains("let x"))
+		#expect(spoken.hasSuffix("The full text is on screen."))
+	}
+
+	@Test func oneHugeSentenceIsCutAtTheWordCap() {
+		let huge = String(repeating: "word ", count: 200).trimmingCharacters(in: .whitespaces) + "."
+		let spoken = InboxSpeech.capped(text: huge)
+		#expect(spoken.split(separator: " ").count <= InboxSpeech.maxSpokenWords + 6)
+		#expect(spoken.hasSuffix("The full text is on screen."))
+	}
+}
