@@ -43,8 +43,9 @@ final class MenuBarIcon {
 	}
 
 	/// How many updates are waiting, next to the icon (nothing when there are none).
-	func setBadge(count: Int) {
-		let text = InboxModel.menuBarText(count: count)
+	func setBadge(count: Int, attention: Int = 0) {
+		let text = [InboxModel.menuBarText(count: count), MissionOrder.menuBarText(attention: attention)]
+			.filter { !$0.isEmpty }.joined(separator: " ")
 		button?.title = text.isEmpty ? "" : " " + text
 		button?.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
 	}

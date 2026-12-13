@@ -6,14 +6,21 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { appendFile, readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { TASKS_FILE } from './constants'
+import { MissionFieldsSchema, type MissionFields } from './mission'
 import { log } from './protocol'
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'stopped'
 
 /** One line of ~/.bol/tasks.jsonl: which session a task is, and which thread started it. */
-export type TaskRecord = { taskId: string; name: string; sessionId: string; threadId: string | null; at: string }
+export type TaskRecord = {
+	taskId: string
+	name: string
+	sessionId: string
+	threadId: string | null
+	at: string
+} & MissionFields
 
-const TaskRecordSchema = z.object({
+export const TaskRecordSchema = MissionFieldsSchema.extend({
 	taskId: z.string(),
 	name: z.string(),
 	sessionId: z.string(),
