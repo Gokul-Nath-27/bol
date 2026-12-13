@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		let controller: Controller
 		let settings: SettingsWindowController
 		let threads: ThreadsWindowController
+		let mission: MissionWindowController
 		let onboarding: OnboardingWindowController
 		let icon: MenuBarIcon
 	}
@@ -79,8 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				messageTask: { [weak controller] id, text in controller?.message(task: id, text: text) },
 				forgetThread: { [weak controller] id in controller?.brain.forget(thread: id) },
 				openSettings: { [weak settings] in settings?.show() }))
+		let mission = MissionWindowController(model: controller.missionModel)
+		controller.missionModel.onOpenThread = { [weak controller] id in controller?.openThread(task: id) }
 		let session = Session(
-			statusItem: statusItem, controller: controller, settings: settings, threads: threads,
+			statusItem: statusItem, controller: controller, settings: settings, threads: threads, mission: mission,
 			onboarding: onboarding, icon: icon)
 		ThreadStore.keepThreads()
 		self.session = session
@@ -115,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 		if CommandLine.arguments.contains("--settings") { session.settings.show() }
 		if CommandLine.arguments.contains("--threads") { session.threads.show() }
+		if CommandLine.arguments.contains("--mission") { session.mission.show() }
 	}
 
 	/// Mic, brain and the global shortcuts. Runs once setup has verified what they need.
@@ -156,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		case .pasteLastDictation: session.controller.pasteLastDictation()
 		case .openBol: Task { @MainActor in session.threads.show() }
 		case .newConversation: session.controller.newConversation()
+		case .missionControl: Task { @MainActor in session.mission.show() }
 		}
 	}
 
@@ -233,7 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private func controllerChanged() {
 		guard let session else { return }
 		session.icon.update(state: session.controller.state)
-		session.icon.setBadge(count: session.controller.pendingCount)
+		session.icon.setBadge(
+			count: session.controller.pendingCount, attention: session.controller.missionModel.attentionCount)
 		if let menu = session.statusItem.menu, menu.highlightedItem != nil || isMenuOpen { rebuild(menu: menu) }
 	}
 
@@ -410,6 +416,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			menu.addItem(background)
 		}
 
+		let attention = controller.missionModel.attentionCount
+		let missionItem = item(
+			title: attention > 0 ? "Mission Control · \(attention) need you" : "Mission Control",
+			action: #selector(openMission), shortcut: config.shortcuts.missionControl, symbol: "square.grid.2x2")
+		menu.addItem(missionItem)
+
 		// Results waiting to be heard or read
 		let pending = controller.inboxModel.unread
 		if !pending.isEmpty {
@@ -582,6 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	@objc private func openSettings() { session?.settings.show() }
 
 	@MainActor @objc private func openThreads() { session?.threads.show() }
+	@MainActor @objc private func openMission() { session?.mission.show() }
 	@MainActor @objc private func openUpdates() { session?.threads.show(updates: true) }
 	@objc private func readUpdates() { session?.controller.readUpdates() }
 

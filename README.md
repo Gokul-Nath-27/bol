@@ -33,6 +33,13 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
   menu bar counts unread updates, with an Updates list (Play, Open, Dismiss). Say "what did I miss", "read my
   updates", "skip", "clear updates" or "read it again"; silent mode chimes and badges without speaking, and
   results older than 30 minutes are never auto-spoken.
+- **Mission Control:** one view of every background task, ordered by what needs you: questions and blocked tasks
+  first, then failures, finished-unread, running, and earlier work collapsed. Each row shows the task's current
+  step (or the exact question it is waiting on), elapsed time, tokens, cost and account, with Reply, Stop and Open
+  thread inline, search, and ⌘] to jump to the next task that needs you. A task that goes quiet for 5 minutes is
+  flagged. Open it from the menu bar or ⌘⇧M (changeable in Settings → Shortcuts); the menu bar shows how many
+  need you. Say "what's everyone doing" or "what needs me" for a spoken summary. Status is stored per task in
+  `~/.bol/tasks.jsonl` and updated from the brain's own events.
 - **Voice bar:** drag it any time, including while Bol is speaking; attach several files at once, paste with ⌘V,
   or type into it alongside speech.
 - **Dictation:** hold fn in any app, speak, let go to paste. Optional.
