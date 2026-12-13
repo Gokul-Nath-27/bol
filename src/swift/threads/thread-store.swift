@@ -41,6 +41,7 @@ enum TaskIndex {
 		let sessionId: String
 		let threadId: String?
 		let at: Date
+		var mission = MissionUpdate()
 	}
 
 	/// The latest line per task, oldest task first.
@@ -63,7 +64,7 @@ enum TaskIndex {
 			if byId[taskId] == nil { order.append(taskId) }
 			byId[taskId] = Record(
 				taskId: taskId, name: name, sessionId: sessionId, threadId: object["threadId"] as? String,
-				at: byId[taskId]?.at ?? at)
+				at: byId[taskId]?.at ?? at, mission: MissionUpdate(json: object))
 		}
 		return order.compactMap { byId[$0] }
 	}
