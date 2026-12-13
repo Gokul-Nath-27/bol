@@ -131,6 +131,7 @@ final class Controller {
 	private let store = InboxStore(file: Constants.inboxFile)
 	/// What the badge, the menu bar and the updates list show.
 	let inboxModel = InboxModel.shared
+	let missionModel = MissionModel.shared
 	private(set) lazy var badge = InboxBadge(model: inboxModel, hud: hud)
 	private var inbox: [InboxItem] { store.items }
 	/// You pressed Esc twice in a row: the queue waits until you ask for it.
@@ -181,6 +182,10 @@ final class Controller {
 		inboxModel.onDismiss = { [weak self] id in self?.dismiss(item: id) }
 		inboxModel.onOpen = { [weak self] id in self?.open(item: id) }
 		inboxModel.onDismissAll = { [weak self] in self?.clearUpdates() }
+		missionModel.observe(inbox: inboxModel)
+		missionModel.onReply = { [weak self] id, text in self?.message(task: id, text: text) }
+		missionModel.onStop = { [weak self] id in self?.stop(task: id) }
+		missionModel.onChange = { [weak self] in self?.onStateChange?() }
 		hud.model.inputLevel = { [weak self] in self?.audio.level ?? 0 }
 		hud.model.outputLevel = { [weak self] in self?.speaker.level ?? 0 }
 		hud.model.isSilent = config.isSilentMode
@@ -309,6 +314,28 @@ final class Controller {
 		tasks.removeAll()
 		onStateChange?()
 		hud.notice(title: count == 1 ? "Task stopped" : "\(count) tasks stopped", icon: "stop.fill", hideAfter: 1.6)
+	}
+
+	func openThread(task job: String) {
+		if let item = store.unread.first(where: { $0.taskId == job }) { open(item: item.id) } else { onOpenTask?(job) }
+	}
+
+	func stop(task job: String) {
+		brain.stop(task: job)
+		tasks.removeAll { $0.job == job }
+		onStateChange?()
+	}
+
+	func speakMissionSummary() {
+		let text = missionModel.summaryText()
+		Log.info(message: "mission: \(text)")
+		lastPrompt = "Mission Control"
+		goIdle()
+		if config.isSilentMode {
+			hud.notice(title: "Mission Control", detail: text, icon: "square.grid.2x2", hideAfter: 8)
+			return
+		}
+		speak(text: text, then: config.isFollowUpEnabled ? .followUp : nil)
 	}
 
 	/// A follow-up typed into a task in the Threads window.
@@ -967,6 +994,10 @@ final class Controller {
 			if let command = Intent.inboxCommand(text: text), handle(inboxCommand: command) {
 				return
 			}
+			if Intent.isMissionQuery(text: text) {
+				speakMissionSummary()
+				return
+			}
 			if Intent.isBackgroundCommand(text: text) {
 				sendToBackground()
 				return
@@ -997,7 +1028,10 @@ final class Controller {
 			// It stays listed until the brain says it's done (a follow-up may be queued).
 			guard let name = tasks.first(where: { $0.job == job })?.name else { return }  // stopped
 			Log.info(message: "task reply\(isError ? " (error)" : "") [\(name)]: \(text)")
-			enqueue(name: name, text: text, isError: isError, taskId: job, id: resultId ?? UUID().uuidString)
+			let isAsking = missionModel.task(id: job)?.isWaiting ?? false
+			enqueue(
+				name: name, text: text, isError: isError, taskId: job, id: resultId ?? UUID().uuidString,
+				priority: isAsking ? InboxItem.errorPriority : nil)
 			onStateChange?()
 		case .skills(let skills):
 			Log.info(message: "skills: \(skills.map(\.name).joined(separator: ", "))")
@@ -1027,6 +1061,8 @@ final class Controller {
 				tasks.removeAll { $0.job == job }
 			}
 			onStateChange?()
+		case .mission(let job, let name, let update, let sessionId):
+			missionModel.apply(job: job, name: name, update: update, sessionId: sessionId)
 		case .mcpStatus(let report):
 			let servers = report.servers.map { "\($0.name)=\($0.status)\($0.tools.map { "(\($0))" } ?? "")" }
 			let problems = report.problems.map { "\($0.name): \($0.error)" }
@@ -1052,6 +1088,7 @@ final class Controller {
 			brainTask = .idle
 			if state == .thinking { goIdle() }
 		case .restarted:
+			missionModel.markRunningFailed(reason: "Interrupted when Bol restarted")
 			brainTask = .idle
 			if state == .thinking { goIdle() }
 			guard !tasks.isEmpty else { return }
@@ -1170,15 +1207,17 @@ final class Controller {
 	/// `name` is the task, or the request a reply answers.
 	func enqueue(
 		name: String, text: String, isError: Bool, taskId: String? = nil, id: String = UUID().uuidString,
-		age: TimeInterval = 0
+		age: TimeInterval = 0, priority: Int? = nil
 	) {
 		let now = Date()
+		let isUrgent = isError || priority == InboxItem.errorPriority
 		let item = InboxItem(
 			id: id, taskId: taskId, name: name.isEmpty ? "Bol" : name, text: text, isError: isError,
-			createdAt: now.addingTimeInterval(-age))
+			priority: priority, createdAt: now.addingTimeInterval(-age))
 		// A result that starts a burst waits a moment for its neighbours; an error never waits.
 		let wasQuiet = !unreadItems.contains {
-			!$0.isError && !announced.contains($0.id) && now.timeIntervalSince($0.createdAt) < 600
+			!$0.isError && $0.priority != InboxItem.errorPriority && !announced.contains($0.id)
+				&& now.timeIntervalSince($0.createdAt) < 600
 		}
 		guard store.add(item) else {
 			Log.info(message: "inbox: \(item.id) already here (a replayed result): ignored")
@@ -1188,7 +1227,7 @@ final class Controller {
 			message:
 				"inbox: + \(item.id) [\(name)]\(isError ? " error" : "") unread=\(unreadItems.count) voice=\(state)")
 		onStateChange?()
-		if !isError, state == .idle {
+		if !isUrgent, state == .idle {
 			if wasQuiet { burstStartedAt = now }
 			let until = InboxSpeech.batchPause(firstArrival: burstStartedAt, now: now)
 			drainPausedUntil = max(drainPausedUntil, until)

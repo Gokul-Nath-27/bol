@@ -21,6 +21,7 @@ final class BrainBridge {
 		case screen(reason: String, job: String?)
 		/// A task started, was messaged, finished or stopped.
 		case task(job: String, name: String, status: TaskStatus)
+		case mission(job: String, name: String, update: MissionUpdate, sessionId: String?)
 		/// The skills Bol can use (the user's Claude Code skills, plugins' and projects').
 		case skills([Skill])
 		/// An MCP server's sign-in page was opened in the browser (`url`), or couldn't be (`error`).
@@ -277,7 +278,7 @@ final class BrainBridge {
 		case control(id: String, action: ControlAction)
 		case mcpStatus(MCPStatusReport)
 		case screen(reason: String, job: String?)
-		case task(job: String, name: String, status: TaskStatus)
+		case task(job: String, name: String, status: TaskStatus, update: MissionUpdate, sessionId: String?)
 		case skills([Skill])
 		case mcpSignIn(name: String, url: String?, error: String?)
 		case mcpSignInDone(name: String, status: String)
@@ -290,7 +291,8 @@ final class BrainBridge {
 		private enum Key: String, CodingKey {
 			case type, name, summary, text, isError, isInterrupted, isDelegated, resultId, id, reason, msg, job, seq,
 				action, servers,
-				problems, status, skills, url, error
+				problems, status, skills, url, error, sessionId, state, step, question, account, tokens, costUsd,
+				activityAt
 		}
 
 		init(from decoder: Decoder) throws {
@@ -325,7 +327,20 @@ final class BrainBridge {
 			case .task:
 				self = .task(
 					job: try c.decode(String.self, forKey: .job), name: try c.decode(String.self, forKey: .name),
-					status: try c.decode(TaskStatus.self, forKey: .status))
+					status: try c.decode(TaskStatus.self, forKey: .status),
+					update: MissionUpdate(
+						state: (try? c.decodeIfPresent(String.self, forKey: .state)).flatMap {
+							$0.flatMap(MissionState.init(rawValue:))
+						},
+						step: try? c.decodeIfPresent(String.self, forKey: .step),
+						question: try? c.decodeIfPresent(String.self, forKey: .question),
+						account: try? c.decodeIfPresent(String.self, forKey: .account),
+						tokens: (try? c.decodeIfPresent(Double.self, forKey: .tokens)).flatMap { $0.map { Int($0) } },
+						costUsd: try? c.decodeIfPresent(Double.self, forKey: .costUsd),
+						activityAt: (try? c.decodeIfPresent(Double.self, forKey: .activityAt)).flatMap {
+							$0.map { Date(timeIntervalSince1970: $0 / 1000) }
+						}),
+					sessionId: try? c.decodeIfPresent(String.self, forKey: .sessionId))
 			case .skills: self = .skills(try c.decode([Skill].self, forKey: .skills))
 			case .mcpSignIn:
 				self = .mcpSignIn(
@@ -373,7 +388,9 @@ final class BrainBridge {
 		case .idle(let seq): onEvent?(.idle(seq: seq))
 		case .control(let id, let action): onEvent?(.control(id: id, action: action))
 		case .mcpStatus(let report): onEvent?(.mcpStatus(report))
-		case .task(let job, let name, let status): onEvent?(.task(job: job, name: name, status: status))
+		case .task(let job, let name, let status, let update, let sessionId):
+			onEvent?(.task(job: job, name: name, status: status))
+			onEvent?(.mission(job: job, name: name, update: update, sessionId: sessionId))
 		case .skills(let skills): onEvent?(.skills(skills))
 		case .mcpSignIn(let name, let url, let error): onEvent?(.mcpSignIn(name: name, url: url, error: error))
 		case .mcpSignInDone(let name, let status): onEvent?(.mcpSignInDone(name: name, status: status))

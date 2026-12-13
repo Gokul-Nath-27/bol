@@ -30,6 +30,14 @@ import {
 	type TaskStatus,
 	type ThreadHandlers,
 } from './tasks'
+import {
+	MISSION_TASK_PROMPT,
+	makeMissionTools,
+	oneLine,
+	stateAfterLoad,
+	stateAfterTurn,
+	type MissionStatus,
+} from './mission'
 import { lastActivity, makeThreadArchive } from './thread-archive'
 import {
 	accountEnv,
@@ -141,6 +149,11 @@ class Conversation {
 	private hasRetriedAuth = false
 	/** Tokens the next request re-sends (the last main-loop call's prompt + output). */
 	private contextTokens = 0
+	costUsd = 0
+	get tokens(): number {
+		return this.contextTokens
+	}
+
 	/** Fires just before the thread's prompt cache expires, to compact while it's still cheap. */
 	private idleCompactTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -163,7 +176,10 @@ class Conversation {
 		this.bolTools = makeBolTools({
 			onScreen: ({ reason }) => this.emit({ type: 'screen', reason }),
 			// Only the thread starts tasks; a task does its own work.
-			extraTools: taskName == null ? makeThreadTools({ handlers: threadHandlers }) : [],
+			extraTools:
+				taskName == null
+					? makeThreadTools({ handlers: threadHandlers })
+					: makeMissionTools({ handlers: missionHandlers({ job: job! }) }),
 		})
 	}
 
@@ -227,7 +243,7 @@ class Conversation {
 			if (isSynced) log({ msg: `session ${resume} history copied to the ${account.name} account` })
 		}
 		const append =
-			prompt + SAFETY_PROMPT + (this.taskName == null ? THREAD_TASK_PROMPT : taskPrompt({ name: this.taskName }))
+			prompt + SAFETY_PROMPT + (this.taskName == null ? THREAD_TASK_PROMPT : taskPrompt({ name: this.taskName }) + MISSION_TASK_PROMPT)
 		if (origin.kind === 'resume' && resume != null) {
 			this.lastActivityAt = (await lastActivity({ sessionId: resume }))?.getTime() ?? Date.now()
 		}
@@ -364,6 +380,18 @@ class Conversation {
 								block.text.trim() !== ''
 							)
 								this.answerParts.push(block.text.trim())
+							if (this.job != null && block.type === 'tool_use')
+								taskProgress({
+									job: this.job,
+									step: summarizeTool({ name: block.name, input: block.input }),
+								})
+							else if (
+								this.job != null &&
+								block.type === 'text' &&
+								typeof block.text === 'string' &&
+								block.text.trim() !== ''
+							)
+								taskProgress({ job: this.job, step: block.text })
 							if (block.type === 'tool_use')
 								this.emit({
 									type: 'tool',
@@ -383,6 +411,7 @@ class Conversation {
 						break
 					case 'result': {
 						const isSuccess = m.subtype === 'success'
+						this.costUsd += m.total_cost_usd ?? 0
 						if (!isSuccess)
 							log({
 								msg: `result ${m.subtype}${this.job == null ? '' : ` job=${this.job}`}`,
@@ -762,6 +791,13 @@ type Task = {
 	status: TaskStatus
 	/** Its latest result, for list_tasks. */
 	result: string
+	state: MissionStatus
+	step: string
+	question: string
+	activityAt: number
+	account: string | null
+	tokens: number
+	costUsd: number
 }
 const tasks = new Map<string, Task>()
 
@@ -777,7 +813,19 @@ export async function loadTasks() {
 			conversation: null,
 			status: 'done',
 			result: '',
+			state: stateAfterLoad({ state: record.state }),
+			step: record.step ?? '',
+			question: record.question ?? '',
+			activityAt: record.activityAt ?? Date.parse(record.at),
+			account: record.account ?? null,
+			tokens: record.tokens ?? 0,
+			costUsd: record.costUsd ?? 0,
 		})
+		if (record.state === 'running') {
+			const task = tasks.get(record.taskId)!
+			task.step = 'Interrupted when Bol restarted'
+			await persistTask({ task })
+		}
 	}
 }
 
@@ -789,8 +837,75 @@ function findTask({ name }: { name: string }): Task | null {
 	return matching.findLast((task) => task.threadId === threadId) ?? matching.at(-1) ?? null
 }
 
+function missionFields({ task }: { task: Task }) {
+	return {
+		state: task.state,
+		step: task.step,
+		question: task.question,
+		account: task.conversation?.account?.name ?? task.account ?? undefined,
+		tokens: task.conversation?.tokens ?? task.tokens,
+		costUsd: task.conversation?.costUsd ?? task.costUsd,
+		activityAt: task.activityAt,
+	}
+}
+
 function taskEvent({ task }: { task: Task }) {
-	emit({ type: 'task', job: task.id, name: task.name, status: task.status, sessionId: task.sessionId })
+	emit({
+		type: 'task',
+		job: task.id,
+		name: task.name,
+		status: task.status,
+		sessionId: task.sessionId,
+		...missionFields({ task }),
+	})
+}
+
+async function persistTask({ task }: { task: Task }) {
+	if (task.sessionId == null) return
+	await recordTask({
+		taskId: task.id,
+		name: task.name,
+		sessionId: task.sessionId,
+		threadId: task.threadId,
+		at: new Date().toISOString(),
+		...missionFields({ task }),
+	})
+}
+
+function setState({ task, state, step }: { task: Task; state: MissionStatus; step?: string }) {
+	task.state = state
+	if (step != null) task.step = step
+	task.activityAt = Date.now()
+	if (state !== 'needs_input' && state !== 'blocked') task.question = ''
+	taskEvent({ task })
+	void persistTask({ task })
+}
+
+function taskProgress({ job, step }: { job: string; step: string }) {
+	const task = tasks.get(job)
+	if (task == null || task.state !== 'running') return
+	task.step = oneLine({ text: step })
+	task.activityAt = Date.now()
+	taskEvent({ task })
+}
+
+function missionHandlers({ job }: { job: string }) {
+	return {
+		ask: ({ question }: { question: string }) => {
+			const task = tasks.get(job)
+			if (task == null) return 'Unknown task.'
+			task.question = oneLine({ text: question, max: 400 })
+			setState({ task, state: 'needs_input', step: 'Waiting for your answer' })
+			return 'Recorded. End your turn now with the question as your final message.'
+		},
+		block: ({ reason }: { reason: string }) => {
+			const task = tasks.get(job)
+			if (task == null) return 'Unknown task.'
+			task.question = oneLine({ text: reason, max: 400 })
+			setState({ task, state: 'blocked', step: 'Blocked' })
+			return 'Recorded. End your turn now saying what is needed.'
+		},
+	}
 }
 
 async function taskSessionStarted({ taskId, sessionId }: { taskId: string; sessionId: string }) {
@@ -799,7 +914,7 @@ async function taskSessionStarted({ taskId, sessionId }: { taskId: string; sessi
 	if (task.sessionId === sessionId) return
 	task.sessionId = sessionId
 	taskEvent({ task })
-	await recordTask({ taskId, name: task.name, sessionId, threadId: task.threadId, at: new Date().toISOString() })
+	await persistTask({ task })
 }
 
 function taskFinished({
@@ -821,10 +936,15 @@ function taskFinished({
 	task.result = text
 	// A follow-up came in while it was answering: it carries on with that.
 	if (!conversation.hasQueued) {
+		task.account = conversation.account?.name ?? task.account
+		task.tokens = conversation.tokens
+		task.costUsd = conversation.costUsd
 		conversation.close() // reopened if it's messaged again
 		task.conversation = null
 		task.status = isError ? 'failed' : 'done'
-		taskEvent({ task })
+		const state = stateAfterTurn({ current: task.state, isError })
+		const step = state === 'done' ? 'Finished' : state === 'failed' ? 'Failed' : task.step
+		setState({ task, state, step })
 	}
 	notes.push(
 		`[Task "${task.name}" ${isError ? 'failed' : 'finished'}; the user was already told, so don't repeat it unless asked. Last request: "${request ?? ''}". Result: ${text}]`,
@@ -841,8 +961,13 @@ function sendToTask({ task, text }: { task: Task; text: string }) {
 		})
 	}
 	task.status = 'running'
+	task.state = 'running'
+	task.step = 'Working on your message'
+	task.question = ''
+	task.activityAt = Date.now()
 	task.conversation.say({ text, context: [], seq: 0 })
 	taskEvent({ task })
+	void persistTask({ task })
 }
 
 const threadHandlers: ThreadHandlers = {
@@ -859,6 +984,13 @@ const threadHandlers: ThreadHandlers = {
 			conversation: null,
 			status: 'running',
 			result: '',
+			state: 'running',
+			step: 'Starting',
+			question: '',
+			activityAt: Date.now(),
+			account: null,
+			tokens: 0,
+			costUsd: 0,
 		}
 		tasks.set(task.id, task)
 		sendToTask({ task, text: brief })
@@ -935,7 +1067,7 @@ export function stopTask({ job }: { job: string }) {
 	task.conversation.close()
 	task.conversation = null
 	task.status = 'stopped'
-	taskEvent({ task })
+	setState({ task, state: 'done', step: 'Stopped by you' })
 	log({ msg: `task ${job} "${task.name}" stopped` })
 }
 
