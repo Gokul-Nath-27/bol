@@ -25,6 +25,21 @@ import Testing
 		#expect(ClaudeAccounts.load(file: file.appendingPathExtension("missing")) == nil)
 	}
 
+	@Test func selectionDefaultsToSmartAndIsSavedWithoutLosingFields() throws {
+		let file = FileManager.default.temporaryDirectory.appendingPathComponent("accounts-\(UUID()).json")
+		try Data(
+			#"{"primary":"work","active":"work","accounts":[{"name":"work","configDir":"~/.claude"}],"limitedUntil":{"work":"2026-12-03T15:30:00.000Z"}}"#
+				.utf8
+		).write(to: file)
+		#expect(ClaudeAccounts.load(file: file)?.isSmart == true)
+		ClaudeAccounts.save(isSmart: false, file: file)
+		let saved = ClaudeAccounts.load(file: file)
+		#expect(saved?.isSmart == false && saved?.selection == "primary")
+		#expect(saved?.limitedUntil?["work"] != nil && saved?.primary == "work")
+		ClaudeAccounts.save(isSmart: true, file: file)
+		#expect(ClaudeAccounts.load(file: file)?.isSmart == true)
+	}
+
 	@Test func showsALimitOnlyUntilItResets() throws {
 		let now = ISO8601DateFormatter().date(from: "2026-12-03T14:00:00Z")!
 		let claude = try accounts(limitedUntil: ["work": "2026-12-03T15:30:00.000Z"])

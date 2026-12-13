@@ -12,6 +12,21 @@ struct ClaudeAccounts: Decodable, Equatable {
 	let active: String
 	let accounts: [Account]
 	let limitedUntil: [String: String]?
+	let selection: String?
+
+	/// Smart (the default, also for files without the field) spends the soonest weekly reset first.
+	var isSmart: Bool { selection != "primary" }
+
+	/// Writes the selection into the file, keeping every other field as the brain wrote it.
+	static func save(isSmart: Bool, file: URL = Constants.claudeAccountsFile) {
+		guard let data = try? Data(contentsOf: file),
+			var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+		else { return }
+		object["selection"] = isSmart ? "smart" : "primary"
+		guard let updated = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+		else { return }
+		try? updated.write(to: file, options: .atomic)
+	}
 
 	static func load(file: URL = Constants.claudeAccountsFile) -> ClaudeAccounts? {
 		guard let data = try? Data(contentsOf: file) else { return nil }

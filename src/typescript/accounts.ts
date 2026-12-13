@@ -18,6 +18,7 @@ import { dirname, join, relative } from 'node:path'
 import type { SessionStore } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { ACCOUNTS_FILE, CLAUDE_BINARY } from './constants'
+import { weeklyUsage } from './account-usage'
 import { log } from './protocol'
 
 export type Account = { name: string; configDir: string }
@@ -27,8 +28,18 @@ const State = z.object({
 	active: z.string(),
 	accounts: z.array(z.object({ name: z.string().min(1), configDir: z.string().min(1) })),
 	limitedUntil: z.record(z.string(), z.string()).default({}),
+	selection: z.enum(['smart', 'primary']).optional().catch(undefined),
 })
 export type AccountsState = z.infer<typeof State>
+
+/** An account's weekly "all models" allowance: percent used (0-100) and when it resets. */
+export type WeeklyUsage = { percent: number; resetsAt: Date | null }
+export type UsageByAccount = Record<string, WeeklyUsage | null>
+
+/** Smart (the default, also for files without the field) spends the soonest weekly reset first. */
+export function selectionOf({ state }: { state: AccountsState }): 'smart' | 'primary' {
+	return state.selection ?? 'smart'
+}
 
 /** When the reset time can't be told, look again after this long. */
 export const UNKNOWN_RESET_MS = 30 * 60_000
@@ -62,13 +73,59 @@ function isLimited({ state, name, now }: { state: AccountsState; name: string; n
 }
 
 /**
- * The account to use now: the primary unless it's limited, else the one in use if it's still fine, else the
- * first one that isn't limited. With every account limited, the one that resets first.
+ * Smart selection: among accounts that aren't limited and still have weekly room, the one whose weekly limit
+ * resets soonest (ties: the primary, then the configured order). `pick` is null when it can't decide (an
+ * account's usage is unknown, or none has room), and `note` says why.
  */
-export function pickAccount({ state, now }: { state: AccountsState; now: Date }): Account | null {
+export function chooseSmart({
+	state,
+	usage,
+	now,
+}: {
+	state: AccountsState
+	usage: UsageByAccount
+	now: Date
+}): { pick: Account | null; note: string } {
+	const free = state.accounts.filter((a) => !isLimited({ state, name: a.name, now }))
+	const unknown = free.filter((a) => {
+		const u = usage[a.name]
+		return u == null || !Number.isFinite(u.percent) || (u.resetsAt != null && u.resetsAt.getTime() <= now.getTime())
+	})
+	if (unknown.length > 0) return { pick: null, note: `no weekly usage for ${unknown.map((a) => a.name).join(', ')}` }
+	const room = free.filter((a) => usage[a.name]!.percent < 100)
+	if (room.length === 0) return { pick: null, note: 'no account has weekly room' }
+	const resets = (a: Account) => usage[a.name]!.resetsAt?.getTime() ?? Infinity
+	const rank = (a: Account) => (a.name === state.primary ? -1 : state.accounts.indexOf(a))
+	const best = [...room].sort((a, b) => resets(a) - resets(b) || rank(a) - rank(b))[0]!
+	return { pick: best, note: `${best.name} resets its weekly limit first` }
+}
+
+/**
+ * The account to use now. Smart (with `usage`): the soonest weekly reset that still has room, unless `stay`
+ * names the account a running task is on and it isn't limited. Otherwise, or when smart can't decide: the
+ * primary unless it's limited, else the one in use if it's still fine, else the first one that isn't limited.
+ * With every account limited, the one that resets first.
+ */
+export function pickAccount({
+	state,
+	now,
+	usage,
+	stay,
+}: {
+	state: AccountsState
+	now: Date
+	usage?: UsageByAccount
+	stay?: string
+}): Account | null {
 	const byName = (name: string) => state.accounts.find((a) => a.name === name)
 	const primary = byName(state.primary) ?? state.accounts[0]
 	if (primary == null) return null
+	const staying = stay == null ? undefined : byName(stay)
+	if (staying != null && !isLimited({ state, name: staying.name, now })) return staying
+	if (usage != null && selectionOf({ state }) === 'smart') {
+		const smart = chooseSmart({ state, usage, now }).pick
+		if (smart != null) return smart
+	}
 	if (!isLimited({ state, name: primary.name, now })) return primary
 	const active = byName(state.active)
 	if (active != null && !isLimited({ state, name: active.name, now })) return active
@@ -248,13 +305,17 @@ async function detectAccounts(): Promise<Account[]> {
 	return accounts
 }
 
+export function parseAccounts({ text }: { text: string }): AccountsState {
+	return State.parse(JSON.parse(text))
+}
+
 let cached: AccountsState | null = null
 
 export async function loadAccounts(): Promise<AccountsState> {
 	const text = await readFile(ACCOUNTS_FILE, 'utf8').catch(() => null)
 	if (text != null) {
 		try {
-			const state = State.parse(JSON.parse(text))
+			const state = parseAccounts({ text })
 			if (state.accounts.length > 0) {
 				cached = state
 				return state
@@ -265,7 +326,7 @@ export async function loadAccounts(): Promise<AccountsState> {
 		}
 	}
 	const accounts = await detectAccounts()
-	const state: AccountsState = { primary: accounts[0]!.name, active: accounts[0]!.name, accounts, limitedUntil: {} }
+	const state: AccountsState = { primary: accounts[0]!.name, active: accounts[0]!.name, accounts, limitedUntil: {}, selection: 'smart' }
 	await saveAccounts({ state })
 	log({ msg: `claude accounts: ${accounts.map((a) => `${a.name}=${a.configDir}`).join(', ')}` })
 	return state
@@ -287,11 +348,18 @@ function serially<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** The account a conversation starting (or a turn beginning) now should use; records it as the active one. */
-export function currentAccount(): Promise<Account | null> {
+export function currentAccount({ stay }: { stay?: string } = {}): Promise<Account | null> {
 	return serially(async () => {
 		const state = await loadAccounts()
 		const now = new Date()
-		const pick = pickAccount({ state, now })
+		let usage: UsageByAccount | undefined
+		if (selectionOf({ state }) === 'smart' && state.accounts.length > 1 && stay == null) {
+			usage = await weeklyUsage({ accounts: state.accounts, now })
+			const decision = chooseSmart({ state, usage, now })
+			if (decision.pick == null)
+				log({ msg: `claude account selection: ${decision.note}; using primary-first for this decision` })
+		}
+		const pick = pickAccount({ state, now, usage, stay })
 		if (pick == null) return null
 		const limitedUntil = Object.fromEntries(
 			Object.entries(state.limitedUntil).filter(([name]) => isLimited({ state, name, now })),

@@ -74,6 +74,8 @@ final class SettingsModel: ObservableObject {
 	@Published private(set) var usage: [PlanLimit] = []
 	/// One entry per account when several are configured; empty with a single account (then `usage` is shown).
 	@Published private(set) var accountUsages: [AccountUsage] = []
+	@Published private(set) var isSmartSelection = true
+	@Published private(set) var accountPreference: AccountPreference?
 	@Published private(set) var usageError: String?
 	@Published private(set) var isLoadingUsage = false
 	@Published private(set) var usageUpdatedAt: Date?
@@ -241,6 +243,18 @@ final class SettingsModel: ObservableObject {
 		}
 	}
 
+	func setSmartSelection(_ isSmart: Bool) {
+		guard let accounts = ClaudeAccounts.load() else { return }
+		ClaudeAccounts.save(isSmart: isSmart)
+		isSmartSelection = isSmart
+		updatePreference(primary: accounts.primary)
+	}
+
+	private func updatePreference(primary: String) {
+		accountPreference = AccountPreference.choose(
+			usages: accountUsages, primary: primary, isSmart: isSmartSelection)
+	}
+
 	func loadUsage() {
 		guard !isLoadingUsage else { return }
 		isLoadingUsage = true
@@ -248,6 +262,8 @@ final class SettingsModel: ObservableObject {
 			if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
 				let all = await PlanUsage.fetchAll(accounts: accounts)
 				withAnimation(.easeOut(duration: 0.25)) { accountUsages = all }
+				isSmartSelection = accounts.isSmart
+				updatePreference(primary: accounts.primary)
 				usageUpdatedAt = Date()
 				isLoadingUsage = false
 				return

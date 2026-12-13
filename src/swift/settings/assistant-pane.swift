@@ -292,6 +292,10 @@ struct HealthCard: View {
 struct UsageCard: View {
 	@ObservedObject var model: SettingsModel
 	private let refresh = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+	private static let selections = [
+		SelectOption(id: "smart", title: "Smart", subtitle: "Use soonest weekly reset first"),
+		SelectOption(id: "primary", title: "Primary first", subtitle: "Primary until it hits a limit"),
+	]
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 22) {
@@ -312,6 +316,25 @@ struct UsageCard: View {
 					}
 				}
 			} else {
+				SettingsGroup(title: "Account selection") {
+					SettingsRow(
+						"Account selection", icon: "arrow.triangle.branch",
+						help: "Smart spends the account whose weekly limit resets soonest first, down to 100%"
+					) {
+						Select(
+							options: Self.selections,
+							selection: Binding(
+								get: { model.isSmartSelection ? "smart" : "primary" },
+								set: { model.setSmartSelection($0 == "smart") }))
+					}
+					if let preference = model.accountPreference {
+						SettingsRow(
+							"Preferred now: \(preference.name) · \(preference.reason)", icon: "checkmark.circle"
+						) {
+							EmptyView()
+						}
+					}
+				}
 				ForEach(Array(model.accountUsages.enumerated()), id: \.element.id) { index, account in
 					AccountUsageCard(account: account, controls: AnyView(controls(showsLink: index == 0)))
 				}

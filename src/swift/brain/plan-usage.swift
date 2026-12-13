@@ -63,6 +63,9 @@ struct AccountUsage: Identifiable, Equatable {
 		usages.filter(\.isActive) + usages.filter { !$0.isActive }
 	}
 
+	/// The weekly "all models" limit.
+	var weekly: PlanLimit? { limits.first { $0.title == "Weekly · all models" } }
+
 	/// "Work", "Personal".
 	var title: String { name.prefix(1).uppercased() + name.dropFirst() }
 
@@ -73,6 +76,52 @@ struct AccountUsage: Identifiable, Equatable {
 		style.dateStyle = Calendar.current.isDate(limitedUntil, inSameDayAs: now) ? .none : .medium
 		style.timeStyle = .short
 		return "Limit reached, available again at \(style.string(from: limitedUntil))"
+	}
+}
+
+/// Which account Bol prefers for the next conversation, and why (mirrors the brain's choice in accounts.ts).
+struct AccountPreference: Equatable {
+	let name: String
+	let reason: String
+
+	static func choose(
+		usages: [AccountUsage], primary: String, isSmart: Bool, now: Date = Date()
+	) -> AccountPreference? {
+		let free = usages.filter { $0.limitedUntil == nil }
+		guard let first = free.first ?? usages.first else { return nil }
+		let primaryFirst = free.first { $0.isPrimary } ?? first
+		func fallback(_ why: String) -> AccountPreference {
+			AccountPreference(name: primaryFirst.title, reason: why)
+		}
+		if free.isEmpty { return AccountPreference(name: first.title, reason: "every account is at a limit") }
+		if !isSmart { return fallback("Primary first") }
+		let unknown = free.filter {
+			guard let weekly = $0.weekly else { return true }
+			return weekly.resetsAt.map { $0 <= now } ?? false
+		}
+		if !unknown.isEmpty {
+			return fallback(
+				"usage unavailable for \(unknown.map(\.title).joined(separator: ", ")), using primary first")
+		}
+		let room = free.filter { ($0.weekly?.percent ?? 100) < 100 }
+		if room.isEmpty { return fallback("no account has weekly room left") }
+		let ranked = room.enumerated().sorted { a, b in
+			let ra = a.element.weekly?.resetsAt ?? .distantFuture
+			let rb = b.element.weekly?.resetsAt ?? .distantFuture
+			if ra != rb { return ra < rb }
+			if a.element.isPrimary != b.element.isPrimary { return a.element.isPrimary }
+			return a.offset < b.offset
+		}
+		let best = ranked[0].element
+		let weekly = best.weekly
+		var detail = "\(Int((weekly?.percent ?? 0).rounded()))% used"
+		if let date = weekly?.resetsAt {
+			let style = DateFormatter()
+			style.dateFormat = "EEE h:mm a"
+			detail = "resets \(style.string(from: date)), \(detail)"
+		}
+		let why = room.count > 1 ? "weekly limit resets first (\(detail))" : "only account with weekly room (\(detail))"
+		return AccountPreference(name: best.title, reason: why)
 	}
 }
 

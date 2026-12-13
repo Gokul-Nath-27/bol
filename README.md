@@ -50,6 +50,9 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
   "configDir": "~/.claude-account2"}]}`) and sign each one in with `CLAUDE_CONFIG_DIR=<dir> claude`, then `/login`.
   Settings → Assistant shows plan usage for every account (5-hour session and weekly bars), the account in use
   first, with Primary and limit-reached labels.
+- **Smart account choice:** by default Bol spends the account whose weekly limit resets soonest first, down to
+  100%, then the other; running tasks stay put, and limits still fail over. Settings → Assistant switches it to
+  Primary first and shows which account is preferred and why.
 
 ## Develop
 

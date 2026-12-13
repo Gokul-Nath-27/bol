@@ -631,7 +631,7 @@ class Conversation {
 	 */
 	async useCurrentAccount() {
 		if (this.account == null || this.isClosed || this.request != null || this.unanswered > 0) return
-		const pick = await currentAccount()
+		const pick = await currentAccount({ stay: this.job != null ? this.account.name : undefined })
 		if (pick == null || pick.name === this.account.name || this.isClosed || this.request != null) return
 		log({
 			msg: `moving ${this.job == null ? 'the thread' : `job ${this.job}`} from the ${this.account.name} account to ${pick.name}`,
