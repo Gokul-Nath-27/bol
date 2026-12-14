@@ -3,38 +3,45 @@ import SwiftUI
 
 struct MissionView: View {
 	@ObservedObject var model: MissionModel
-	@State private var isEarlierShown = false
+	@State private var mode = Mode.board
 	@FocusState private var isSearchFocused: Bool
+
+	enum Mode: String, CaseIterable {
+		case board = "Board"
+		case history = "History"
+	}
 
 	var body: some View {
 		TimelineView(.periodic(from: .now, by: 15)) { context in
 			VStack(spacing: 0) {
-				header
+				header(now: context.date)
 				Divider()
-				list(now: context.date)
+				switch mode {
+				case .board: board(now: context.date)
+				case .history: history(now: context.date)
+				}
 			}
 		}
-		.frame(minWidth: 560, minHeight: 420)
+		.frame(minWidth: 760, minHeight: 440)
 		.background(shortcutButtons)
 		.onAppear { model.load() }
 	}
 
-	private var header: some View {
+	private func header(now: Date) -> some View {
 		HStack(spacing: 12) {
-			Text("Mission Control").font(.system(size: 15, weight: .semibold))
-			if model.attentionCount > 0 {
-				Text("\(model.attentionCount) need you")
-					.font(.system(size: 11, weight: .semibold))
-					.foregroundStyle(.white)
-					.padding(.horizontal, 8).padding(.vertical, 2)
-					.background(Capsule().fill(Color.orange))
+			Picker("", selection: $mode) {
+				ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
 			}
+			.pickerStyle(.segmented).labelsHidden().frame(width: 160)
+			Text("\(MissionOrder.activeCount(tasks: model.tasks, now: now)) active")
+				.font(.system(size: 12)).foregroundStyle(.secondary)
 			Spacer()
 			TextField("Search tasks", text: $model.filter)
 				.textFieldStyle(.roundedBorder)
 				.frame(maxWidth: 220)
 				.focused($isSearchFocused)
 			Button {
+				mode = .board
 				model.jumpToNext()
 			} label: {
 				Label("Next needing me", systemImage: "arrow.down.to.line")
@@ -45,50 +52,90 @@ struct MissionView: View {
 		.padding(.top, 14)
 	}
 
-	private func list(now: Date) -> some View {
-		let sections = MissionOrder.sections(tasks: model.tasks, filter: model.filter)
+	private func board(now: Date) -> some View {
+		let columns = MissionOrder.board(tasks: model.tasks, filter: model.filter, now: now)
 		return ScrollViewReader { proxy in
-			ScrollView {
-				LazyVStack(alignment: .leading, spacing: 8) {
-					if sections.isEmpty {
-						Text(model.tasks.isEmpty ? "No tasks yet. Ask Bol to start one." : "No task matches.")
-							.foregroundStyle(.secondary)
-							.frame(maxWidth: .infinity).padding(.top, 60)
-					}
-					ForEach(sections, id: \.tier) { section in
-						sectionHeader(section.tier, count: section.tasks.count)
-						if section.tier != .earlier || isEarlierShown || !model.filter.isEmpty {
-							ForEach(section.tasks) { task in
-								MissionRow(task: task, now: now, isSelected: model.selectedId == task.id, model: model)
-									.id(task.id)
-							}
-						}
-					}
+			HStack(alignment: .top, spacing: 12) {
+				ForEach(columns, id: \.column) { column in
+					boardColumn(column.column, tasks: column.tasks, now: now)
 				}
-				.padding(16)
 			}
+			.padding(14)
 			.onChange(of: model.selectedId) { id in
 				if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
 			}
 		}
 	}
 
-	@ViewBuilder private func sectionHeader(_ tier: MissionTier, count: Int) -> some View {
-		let title = Text("\(tier.title) · \(count)")
-			.font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-			.textCase(.uppercase)
-		if tier == .earlier {
-			Button {
-				isEarlierShown.toggle()
-			} label: {
-				HStack(spacing: 4) {
-					Image(systemName: isEarlierShown ? "chevron.down" : "chevron.right").font(.system(size: 9))
-					title
+	private func boardColumn(_ column: MissionColumn, tasks: [MissionTask], now: Date) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			HStack(spacing: 8) {
+				Circle().fill(dotColor(column)).frame(width: 8, height: 8)
+				Text(column.title).font(.system(size: 13, weight: .semibold))
+				Text("\(tasks.count)").font(.system(size: 13)).foregroundStyle(.tertiary)
+			}
+			.padding(.horizontal, 4).padding(.bottom, 2)
+			ScrollView {
+				LazyVStack(spacing: 8) {
+					ForEach(tasks) { task in
+						MissionRow(task: task, now: now, isSelected: model.selectedId == task.id, model: model)
+							.id(task.id)
+					}
+					if tasks.isEmpty {
+						Text(emptyText(column)).font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 20)
+					}
+					if column == .doneToday, !tasks.isEmpty {
+						Text("Clears into History at midnight")
+							.font(.system(size: 11.5)).foregroundStyle(.tertiary).padding(.vertical, 6)
+					}
 				}
 			}
-			.buttonStyle(.plain).padding(.top, 6)
-		} else {
-			title.padding(.top, 6)
+		}
+		.padding(10)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+		.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+	}
+
+	private func history(now: Date) -> some View {
+		let groups = MissionOrder.history(tasks: model.tasks, filter: model.filter, now: now)
+		return ScrollView {
+			LazyVStack(alignment: .leading, spacing: 6) {
+				if groups.isEmpty {
+					Text(model.filter.isEmpty ? "Nothing in History yet." : "No task matches.")
+						.foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 60)
+				}
+				ForEach(groups, id: \.day) { group in
+					Text(dayTitle(group.day, now: now))
+						.font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+						.textCase(.uppercase).padding(.top, 10)
+					ForEach(group.tasks) { MissionHistoryRow(task: $0, model: model) }
+				}
+			}
+			.padding(16)
+		}
+	}
+
+	private func dayTitle(_ day: Date, now: Date) -> String {
+		let calendar = Calendar.current
+		if calendar.isDate(day, inSameDayAs: calendar.date(byAdding: .day, value: -1, to: now) ?? now) {
+			return "Yesterday"
+		}
+		return day.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+	}
+
+	private func dotColor(_ column: MissionColumn) -> Color {
+		switch column {
+		case .needsYou: return .orange
+		case .running: return .cyan
+		case .doneToday: return .gray
+		}
+	}
+
+	private func emptyText(_ column: MissionColumn) -> String {
+		switch column {
+		case .needsYou: return "Nothing needs you"
+		case .running: return "Nothing running"
+		case .doneToday: return "Nothing finished today"
 		}
 	}
 
@@ -120,7 +167,7 @@ final class MissionWindowController: NSObject, NSWindowDelegate {
 			w.setFrameAutosaveName("BolMissionControl")
 			w.delegate = self
 			if !w.setFrameUsingName("BolMissionControl") {
-				w.setContentSize(NSSize(width: 720, height: 600))
+				w.setContentSize(NSSize(width: 1000, height: 640))
 				w.center()
 			}
 			window = w
