@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		let settings: SettingsWindowController
 		let threads: ThreadsWindowController
 		let mission: MissionWindowController
+		let updatesPanel: UpdatesPanelController
 		let onboarding: OnboardingWindowController
 		let icon: MenuBarIcon
 	}
@@ -82,8 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 				openSettings: { [weak settings] in settings?.show() }))
 		let mission = MissionWindowController(model: controller.missionModel)
 		controller.missionModel.onOpenThread = { [weak controller] id in controller?.openThread(task: id) }
+		let updatesPanel = UpdatesPanelController(
+			model: controller.inboxModel,
+			onOpenAll: { [weak threads] in MainActor.assumeIsolated { threads?.show(updates: true) } })
 		let session = Session(
 			statusItem: statusItem, controller: controller, settings: settings, threads: threads, mission: mission,
+			updatesPanel: updatesPanel,
 			onboarding: onboarding, icon: icon)
 		ThreadStore.keepThreads()
 		self.session = session
@@ -161,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		case .openBol: Task { @MainActor in session.threads.show() }
 		case .newConversation: session.controller.newConversation()
 		case .missionControl: Task { @MainActor in session.mission.show() }
+		case .updates: Task { @MainActor in session.updatesPanel.toggle() }
 		}
 	}
 

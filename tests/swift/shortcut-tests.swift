@@ -68,3 +68,56 @@ import Testing
 		#expect(DictationKey.rightOption.glyph.plain == "right ⌥")
 	}
 }
+
+@Suite struct UpdatesPanelTests {
+	private func item(_ id: String, minutesAgo: Double, state: InboxState = .heard) -> InboxItem {
+		InboxItem(
+			id: id, name: id, text: id, createdAt: Date(timeIntervalSince1970: 100_000 - minutesAgo * 60), state: state)
+	}
+
+	@Test func updatesShortcutDefaultsToCommandShiftUAndIsUnique() {
+		let settings = ShortcutSettings()
+		#expect(settings.updates?.plainText == "⇧⌘U")
+		#expect(ShortcutAction.updates.title == "Updates")
+		let others = ShortcutAction.allCases.filter { $0 != .updates }.compactMap { settings[$0] }
+		#expect(!others.contains(settings.updates!))
+		#expect(settings.problem(shortcut: settings.updates!, action: .updates) == nil)
+	}
+
+	@Test func oldConfigsGetTheUpdatesDefaultAndCanClearIt() throws {
+		let old = try JSONDecoder().decode(ShortcutSettings.self, from: Data(#"{"talk": null}"#.utf8))
+		#expect(old.updates == ShortcutAction.updates.defaultShortcut)
+		var cleared = ShortcutSettings()
+		cleared.updates = nil
+		let again = try JSONDecoder().decode(ShortcutSettings.self, from: JSONEncoder().encode(cleared))
+		#expect(again.updates == nil)
+	}
+
+	@Test func showsNewestTenAcrossUnreadAndHistory() {
+		let unread = (0..<3).map { item("u\($0)", minutesAgo: Double($0), state: .unread) }
+		let history = (0..<12).map { item("h\($0)", minutesAgo: Double($0) + 0.5) }
+		let shown = UpdatesPanelLogic.items(unread: unread, history: history)
+		#expect(shown.count == UpdatesPanelLogic.itemLimit)
+		#expect(shown.map(\.id).prefix(4) == ["u0", "h0", "u1", "h1"])
+	}
+
+	@Test func selectionMovesAndStaysInRange() {
+		#expect(UpdatesPanelLogic.moved(from: nil, by: 1, count: 3) == 0)
+		#expect(UpdatesPanelLogic.moved(from: nil, by: -1, count: 3) == 2)
+		#expect(UpdatesPanelLogic.moved(from: 0, by: -1, count: 3) == 0)
+		#expect(UpdatesPanelLogic.moved(from: 2, by: 1, count: 3) == 2)
+		#expect(UpdatesPanelLogic.moved(from: 1, by: 1, count: 3) == 2)
+		#expect(UpdatesPanelLogic.moved(from: 0, by: 1, count: 0) == nil)
+	}
+
+	@Test func sitsTopRightInsideTheVisibleFrame() {
+		let visible = CGRect(x: 100, y: 0, width: 1440, height: 875)
+		let frame = UpdatesPanelLogic.frame(visibleFrame: visible, contentHeight: 9999)
+		#expect(frame.maxX == visible.maxX - UpdatesPanelLogic.margin)
+		#expect(frame.maxY == visible.maxY - UpdatesPanelLogic.margin)
+		#expect(frame.height == UpdatesPanelLogic.size.height)
+		let small = UpdatesPanelLogic.frame(
+			visibleFrame: CGRect(x: 0, y: 0, width: 800, height: 300), contentHeight: 9999)
+		#expect(small.minY >= UpdatesPanelLogic.margin)
+	}
+}

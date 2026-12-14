@@ -109,7 +109,7 @@ struct KeyGlyph: Equatable, Hashable {
 
 /// Bol's global shortcuts. Each one works from any app.
 enum ShortcutAction: String, CaseIterable, Identifiable {
-	case talk, pasteLastDictation, openBol, newConversation, missionControl
+	case talk, pasteLastDictation, openBol, newConversation, missionControl, updates
 
 	var id: String { rawValue }
 
@@ -120,6 +120,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 		case .openBol: return "Open Bol"
 		case .newConversation: return "New conversation"
 		case .missionControl: return "Mission Control"
+		case .updates: return "Updates"
 		}
 	}
 
@@ -130,6 +131,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 		case .openBol: return "Threads, tasks and what Bol did"
 		case .newConversation: return "Bol starts fresh from here"
 		case .missionControl: return "What every task is doing and what needs you"
+		case .updates: return "Replay Bol's recent replies without opening Bol"
 		}
 	}
 
@@ -140,6 +142,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 		case .openBol: return "bubble.left.and.text.bubble.right"
 		case .newConversation: return "square.and.pencil"
 		case .missionControl: return "square.grid.2x2"
+		case .updates: return "tray.full"
 		}
 	}
 
@@ -149,6 +152,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 		case .pasteLastDictation: return Shortcut(keyCode: kVK_ANSI_V, modifiers: [.option, .shift])
 		case .openBol, .newConversation: return nil
 		case .missionControl: return Mission.defaultShortcut
+		case .updates: return Shortcut(keyCode: kVK_ANSI_U, modifiers: [.command, .shift])
 		}
 	}
 }
@@ -161,6 +165,7 @@ struct ShortcutSettings: Equatable {
 	var openBol = ShortcutAction.openBol.defaultShortcut
 	var newConversation = ShortcutAction.newConversation.defaultShortcut
 	var missionControl = ShortcutAction.missionControl.defaultShortcut
+	var updates = ShortcutAction.updates.defaultShortcut
 
 	subscript(action: ShortcutAction) -> Shortcut? {
 		get {
@@ -170,6 +175,7 @@ struct ShortcutSettings: Equatable {
 			case .openBol: return openBol
 			case .newConversation: return newConversation
 			case .missionControl: return missionControl
+			case .updates: return updates
 			}
 		}
 		set {
@@ -179,6 +185,7 @@ struct ShortcutSettings: Equatable {
 			case .openBol: openBol = newValue
 			case .newConversation: newConversation = newValue
 			case .missionControl: missionControl = newValue
+			case .updates: updates = newValue
 			}
 		}
 	}
@@ -230,7 +237,7 @@ struct ShortcutSettings: Equatable {
 
 extension ShortcutSettings: Codable {
 	private enum CodingKeys: String, CodingKey {
-		case talk, pasteLastDictation, openBol, newConversation, missionControl
+		case talk, pasteLastDictation, openBol, newConversation, missionControl, updates
 	}
 
 	init(from decoder: Decoder) throws {
@@ -245,6 +252,7 @@ extension ShortcutSettings: Codable {
 		openBol = try value(key: .openBol, fallback: defaults.openBol)
 		newConversation = try value(key: .newConversation, fallback: defaults.newConversation)
 		missionControl = try value(key: .missionControl, fallback: defaults.missionControl)
+		updates = try value(key: .updates, fallback: defaults.updates)
 	}
 
 	/// Writes null for a shortcut that's off.
@@ -255,6 +263,7 @@ extension ShortcutSettings: Codable {
 		try container.encode(openBol, forKey: .openBol)
 		try container.encode(newConversation, forKey: .newConversation)
 		try container.encode(missionControl, forKey: .missionControl)
+		try container.encode(updates, forKey: .updates)
 	}
 }
 
