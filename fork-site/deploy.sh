@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Deploys the Gokul-Nath-27/bol fork site (public/ as an assets-only Worker named "bol" on workers.dev).
+# Deploys the Gokul-Nath-27/bol fork site (public/ as an assets-only Worker named "bol" on bol.gokullabs.com, workers.dev kept on).
 # Usage: fork-site/deploy.sh ["message"]
 # Stamps styles.css and main.js links with a content hash so long-cached files never go stale.
 set -euo pipefail

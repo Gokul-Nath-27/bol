@@ -1,7 +1,7 @@
 # Bol
 
 **Talk to your Mac. Claude does the work.** Press ⌘J, say what you need, and Claude Code does it on your
-Mac, then tells you when it's done. Runs on your Claude subscription. [bol.money-buckets.workers.dev](https://bol.money-buckets.workers.dev)
+Mac, then tells you when it's done. Runs on your Claude subscription. [bol.gokullabs.com](https://bol.gokullabs.com)
 
 This is Gokul-Nath-27's fork of [mehulmpt/bol](https://github.com/mehulmpt/bol), the original Bol, with multi-account
 Claude switching, a live model list, Mission Control, the result inbox, a floating Updates panel, and an Android
@@ -14,7 +14,7 @@ companion in progress.
    Setup takes two minutes.
 3. Press **⌘J** anywhere and talk.
 
-macOS 13+, Apple silicon or Intel. The app checks this fork's feed (`https://bol.money-buckets.workers.dev/latest.json`) for updates.
+macOS 13+, Apple silicon or Intel. The app checks this fork's feed (`https://bol.gokullabs.com/latest.json`) for updates.
 
 > [!WARNING]
 > Bol runs Claude Code with **permission checks off**: it acts on your Mac without asking first.
