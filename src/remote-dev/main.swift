@@ -59,6 +59,7 @@ final class FakeBackend: RemoteBackend {
 	}
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = CommandLine.arguments
 let port = UInt16(arguments.dropFirst().first ?? "") ?? 18765
 let tokenFile = arguments.dropFirst(2).first
