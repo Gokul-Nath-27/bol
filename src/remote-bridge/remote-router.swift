@@ -1,8 +1,15 @@
 import Foundation
 
+struct StreamedResponse {
+	var headers: [String: String]
+	var first: Data
+	var rest: ByteStream
+}
+
 enum RouteOutcome {
 	case response(HTTPResponse)
 	case events(lastEventId: Int?)
+	case stream(StreamedResponse)
 }
 
 final class RemoteRouter {
@@ -12,11 +19,14 @@ final class RemoteRouter {
 	private let prompts: PromptTracker
 	private let attachments: AttachmentStore
 	private let hub: EventHub
+	private let voice: RemoteVoice?
+	private let transcriptions = TranscriptionSessions()
 
 	init(
 		vault: TokenVault, limiter: RateLimiter, backend: RemoteBackend, prompts: PromptTracker,
-		attachments: AttachmentStore, hub: EventHub
+		attachments: AttachmentStore, hub: EventHub, voice: RemoteVoice? = nil
 	) {
+		self.voice = voice
 		self.vault = vault
 		self.limiter = limiter
 		self.backend = backend
@@ -87,6 +97,8 @@ final class RemoteRouter {
 			let last =
 				request.header("Last-Event-ID").flatMap { Int($0) } ?? request.query["lastEventId"].flatMap { Int($0) }
 			return .events(lastEventId: last)
+		case (_, "voice", _, _):
+			return await routeVoice(request, parts: Array(parts.dropFirst()))
 		default:
 			let known = ["status", "prompts", "interrupt", "attachments", "tasks", "inbox", "events", "health"]
 			if let first = parts.first, known.contains(first) {
@@ -120,6 +132,77 @@ final class RemoteRouter {
 		} catch {
 			return .response(.error(503, code: "storage_failed", message: "Couldn't save the upload."))
 		}
+	}
+
+	private func routeVoice(_ request: HTTPRequest, parts: [String]) async -> RouteOutcome {
+		guard let voice else {
+			return .response(.error(503, code: "voice_unavailable", message: "This Mac has no remote voice."))
+		}
+		let id = parts.count > 1 ? parts[1] : ""
+		switch (request.method, parts.first ?? "", parts.count, parts.last ?? "") {
+		case ("GET", _, 0, _):
+			return await respond { .json(voice.info()) }
+		case ("POST", "transcriptions", 1, _):
+			let started: Result<RemoteTranscriber, RemoteVoiceError> = await MainActor.run {
+				do { return .success(try voice.startTranscription()) } catch {
+					return .failure(error as? RemoteVoiceError ?? Self.voiceFailure(error))
+				}
+			}
+			switch started {
+			case .failure(let error): return voiceError(error)
+			case .success(let transcriber):
+				guard let id = transcriptions.add(transcriber) else {
+					transcriber.cancel()
+					return .response(.error(429, code: "too_many_sessions", message: "Too many open transcriptions."))
+				}
+				if !request.body.isEmpty { transcriber.append(pcm: request.body) }
+				return .response(.json(TranscriptionDTO(id: id, text: "", isFinal: false), status: 201))
+			}
+		case ("POST", "transcriptions", 3, "audio"):
+			guard let transcriber = transcriptions.get(id) else { return notFound() }
+			if !request.body.isEmpty { transcriber.append(pcm: request.body) }
+			return .response(.json(TranscriptionDTO(id: id, text: transcriber.latestText, isFinal: false)))
+		case ("POST", "transcriptions", 3, "finish"):
+			guard let transcriber = transcriptions.remove(id) else { return notFound() }
+			if !request.body.isEmpty { transcriber.append(pcm: request.body) }
+			do {
+				let text = try await transcriber.finish()
+				return .response(.json(TranscriptionDTO(id: id, text: text, isFinal: true)))
+			} catch {
+				return voiceError(error as? RemoteVoiceError ?? Self.voiceFailure(error))
+			}
+		case ("POST", "transcriptions", 3, "cancel"):
+			transcriptions.remove(id)?.cancel()
+			return .response(.json(OkDTO()))
+		case ("POST", "speech", 1, _):
+			guard let body = decode(SpeechRequest.self, from: request),
+				!body.text.trimmed.isEmpty, body.text.count <= RemoteVoiceAPI.maxSpeechCharacters
+			else { return badRequest() }
+			let info = await MainActor.run { voice.info() }
+			let stream = ByteStream(await MainActor.run { voice.synthesize(text: body.text) })
+			do {
+				guard let first = try await stream.next() else {
+					return voiceError(RemoteVoiceError(code: "no_audio", message: "Nothing to say."))
+				}
+				let headers = [
+					"Content-Type": "audio/L16;rate=\(RemoteVoiceAPI.outputSampleRate);channels=1",
+					"X-Voice-Provider": info.textToSpeech.provider,
+				]
+				return .stream(StreamedResponse(headers: headers, first: first, rest: stream))
+			} catch {
+				return voiceError(error as? RemoteVoiceError ?? Self.voiceFailure(error))
+			}
+		default:
+			return .response(.error(404, code: "not_found", message: "Unknown voice path."))
+		}
+	}
+
+	private static func voiceFailure(_ error: Error) -> RemoteVoiceError {
+		RemoteVoiceError(code: "voice_failed", message: "\(error)")
+	}
+
+	private func voiceError(_ error: RemoteVoiceError) -> RouteOutcome {
+		.response(.error(503, code: error.code, message: error.message))
 	}
 
 	private func respond(_ work: @escaping @MainActor () -> HTTPResponse) async -> RouteOutcome {

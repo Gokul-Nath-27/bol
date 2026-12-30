@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RemoteAPI {
-	public static let version = 1
+	public static let version = 2
 	public static let prefix = "/v1"
 	public static let defaultPort: Int = 8765
 	public static let maxUploadBytes = 25 * 1024 * 1024

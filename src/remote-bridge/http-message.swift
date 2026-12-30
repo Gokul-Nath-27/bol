@@ -26,10 +26,10 @@ struct HTTPResponse {
 		return response
 	}
 
-	func serialized() -> Data {
+	func serialized(keepAlive: Bool = false) -> Data {
 		var all = headers
 		all["Content-Length"] = String(body.count)
-		all["Connection"] = "close"
+		all["Connection"] = keepAlive ? "keep-alive" : "close"
 		all["Cache-Control"] = "no-store"
 		all["X-Content-Type-Options"] = "nosniff"
 		var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
@@ -44,9 +44,20 @@ struct HTTPResponse {
 				+ "X-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n").utf8)
 	}
 
+	static func rawStreamHead(headers: [String: String]) -> Data {
+		var all = headers
+		all["Connection"] = "close"
+		all["Cache-Control"] = "no-store"
+		all["X-Content-Type-Options"] = "nosniff"
+		var head = "HTTP/1.1 200 OK\r\n"
+		for (key, value) in all.sorted(by: { $0.key < $1.key }) { head += "\(key): \(value)\r\n" }
+		return Data((head + "\r\n").utf8)
+	}
+
 	static func reason(_ status: Int) -> String {
 		switch status {
 		case 200: return "OK"
+		case 201: return "Created"
 		case 202: return "Accepted"
 		case 400: return "Bad Request"
 		case 401: return "Unauthorized"

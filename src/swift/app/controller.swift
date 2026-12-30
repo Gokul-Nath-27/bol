@@ -1726,7 +1726,7 @@ final class Controller {
 	}
 
 	private var fakeSpeech: DispatchWorkItem?
-	private static var isSpeechFaked: Bool {
+	static var isSpeechFaked: Bool {
 		UserDefaults.standard.bool(forKey: Constants.devHooksDefaultsKey)
 			&& UserDefaults.standard.bool(forKey: Constants.devFakeSpeechDefaultsKey)
 	}

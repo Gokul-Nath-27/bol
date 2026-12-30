@@ -23,13 +23,14 @@ public final class RemoteBridge {
 	private var refresher: Timer?
 
 	public init(
-		backend: RemoteBackend, vault: TokenVault, uploadsDirectory: URL, log: @escaping (String) -> Void
+		backend: RemoteBackend, vault: TokenVault, uploadsDirectory: URL, voice: RemoteVoice? = nil,
+		log: @escaping (String) -> Void
 	) {
 		self.vault = vault
 		self.log = log
 		let router = RemoteRouter(
 			vault: vault, limiter: RateLimiter(), backend: backend, prompts: prompts,
-			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub)
+			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub, voice: voice)
 		server = HTTPServer(router: router, hub: hub, log: log)
 	}
 

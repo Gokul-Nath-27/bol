@@ -138,6 +138,10 @@ private final class ConnectionHandler {
 	private var keepAlive: DispatchSourceTimer?
 	private var headerTimeout: DispatchWorkItem?
 	private var isClosed = false
+	private var served = 0
+	private static let idleSeconds: Double = 15
+	private static let maxRequestsPerConnection = 200
+	private var pumpTask: Task<Void, Never>?
 	private var keepSelf: ConnectionHandler?
 	private let peer: String
 
@@ -166,10 +170,15 @@ private final class ConnectionHandler {
 			}
 		}
 		connection.start(queue: queue)
+		armIdleTimeout()
+		receive()
+	}
+
+	private func armIdleTimeout() {
+		headerTimeout?.cancel()
 		let timeout = DispatchWorkItem { [weak self] in self?.close() }
 		headerTimeout = timeout
-		queue.asyncAfter(deadline: .now() + 15, execute: timeout)
-		receive()
+		queue.asyncAfter(deadline: .now() + Self.idleSeconds, execute: timeout)
 	}
 
 	private func receive() {
@@ -178,32 +187,79 @@ private final class ConnectionHandler {
 			guard let self, !self.isClosed else { return }
 			if let data { self.buffer.append(data) }
 			if error != nil || (isComplete && data == nil) { return self.close() }
-			switch HTTPParser.parse(self.buffer) {
-			case .incomplete: self.receive()
-			case .failure(let status, let code):
-				self.finish(.error(status, code: code, message: "Bad request."))
-			case .request(let request, _):
-				self.headerTimeout?.cancel()
-				Task { [peer = self.peer] in
-					let outcome = await self.router.handle(request, peer: peer)
-					self.queue.async { self.deliver(outcome) }
-				}
+			self.parseBuffered()
+		}
+	}
+
+	private func parseBuffered() {
+		switch HTTPParser.parse(buffer) {
+		case .incomplete: receive()
+		case .failure(let status, let code):
+			finish(.error(status, code: code, message: "Bad request."), keepAlive: false)
+		case .request(let request, let consumed):
+			headerTimeout?.cancel()
+			buffer = Data(buffer.dropFirst(consumed))
+			let keepAlive =
+				request.header("Connection")?.lowercased() != "close" && served < Self.maxRequestsPerConnection
+			served += 1
+			Task { [peer = self.peer] in
+				let outcome = await self.router.handle(request, peer: peer)
+				self.queue.async { self.deliver(outcome, keepAlive: keepAlive) }
 			}
 		}
 	}
 
-	private func deliver(_ outcome: RouteOutcome) {
+	private func deliver(_ outcome: RouteOutcome, keepAlive: Bool) {
 		guard !isClosed else { return }
 		switch outcome {
-		case .response(let response): finish(response)
+		case .response(let response): finish(response, keepAlive: keepAlive)
 		case .events(let last): stream(after: last)
+		case .stream(let streamed): pump(streamed)
 		}
 	}
 
-	private func finish(_ response: HTTPResponse) {
+	private func pump(_ streamed: StreamedResponse) {
+		write(HTTPResponse.rawStreamHead(headers: streamed.headers))
+		write(streamed.first)
+		watchForDisconnect()
+		pumpTask = Task { [weak self] in
+			do {
+				while let chunk = try await streamed.rest.next() {
+					guard let self else { return }
+					guard await self.send(chunk) else { return }
+				}
+			} catch {}
+			self?.queue.async { self?.finishStream() }
+		}
+	}
+
+	private func send(_ data: Data) async -> Bool {
+		await withCheckedContinuation { continuation in
+			queue.async {
+				guard !self.isClosed else { return continuation.resume(returning: false) }
+				self.connection.send(
+					content: data,
+					completion: .contentProcessed { error in continuation.resume(returning: error == nil) })
+			}
+		}
+	}
+
+	private func finishStream() {
+		guard !isClosed else { return }
 		connection.send(
-			content: response.serialized(),
+			content: nil, contentContext: .finalMessage, isComplete: true,
 			completion: .contentProcessed { [weak self] _ in self?.close() })
+	}
+
+	private func finish(_ response: HTTPResponse, keepAlive: Bool) {
+		connection.send(
+			content: response.serialized(keepAlive: keepAlive),
+			completion: .contentProcessed { [weak self] error in
+				guard let self else { return }
+				guard keepAlive, error == nil, !self.isClosed else { return self.close() }
+				self.armIdleTimeout()
+				self.parseBuffered()
+			})
 	}
 
 	private func stream(after last: Int?) {
@@ -243,6 +299,7 @@ private final class ConnectionHandler {
 		guard !isClosed else { return }
 		isClosed = true
 		if let subscription { hub.unsubscribe(subscription) }
+		pumpTask?.cancel()
 		keepAlive?.cancel()
 		headerTimeout?.cancel()
 		connection.cancel()

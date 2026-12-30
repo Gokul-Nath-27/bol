@@ -10,6 +10,8 @@ final class RemoteAdapter: RemoteBackend {
 	private(set) lazy var bridge = RemoteBridge(
 		backend: self, vault: TokenVault(store: KeychainTokenStore()),
 		uploadsDirectory: Constants.bolDirectory.appendingPathComponent("remote-uploads"),
+		voice: RemoteVoiceAdapter(
+			config: { [unowned controller] in controller.config }, isFaked: Controller.isSpeechFaked),
 		log: { Log.info(message: $0) })
 
 	nonisolated init(controller: Controller) { self.controller = controller }
