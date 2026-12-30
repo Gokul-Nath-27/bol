@@ -89,6 +89,7 @@ final class Controller {
 	var onMCPStatus: ((MCPStatusReport) -> Void)?
 	var onSkills: (([BrainBridge.Skill]) -> Void)?
 	var onModels: (([ModelCatalog.Reported]) -> Void)?
+	var onAccounts: ((AccountsReport) -> Void)?
 	/// Show a task in the Threads window (the updates list's Open).
 	var onOpenTask: ((String) -> Void)?
 	/// An MCP sign-in started (`isWaiting`) or ended, for Settings.
@@ -868,7 +869,7 @@ final class Controller {
 				self.goIdle()
 				self.hud.error(
 					title: "Not signed in to Claude Code",
-					detail: "Sign in from Settings → Assistant, or run `claude auth login` in Terminal.")
+					detail: "Sign in from Settings → Accounts.")
 				return
 			}
 			session.start(claudeToken: token)
@@ -1040,6 +1041,8 @@ final class Controller {
 		case .models(let models):
 			Log.info(message: "models: \(models.map(\.id).joined(separator: ", "))")
 			onModels?(models)
+		case .accounts(let report):
+			onAccounts?(report)
 		case .mcpSignIn(let name, _, let error?):
 			onMCPSignIn?(name, false)
 			if state == .idle { hud.error(title: "Couldn't sign in to \(name)", detail: error) }

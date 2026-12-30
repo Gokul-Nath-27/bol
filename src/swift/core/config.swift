@@ -34,6 +34,7 @@ struct Config: Codable, Equatable {
 	var screenAccess = ScreenAccess.auto
 	var claudeModel = ClaudeModel.opus
 	var claudeEffort = ClaudeEffort.medium
+	var claudeAccounts = ClaudeAccountSettings()
 	/// nil = Bol's own workspace (~/.bol/workspace), which keeps its sessions apart from yours.
 	var workingDirectory: String? = nil
 	/// Download new versions in the background and install them when Bol is idle (Settings → General).
@@ -163,6 +164,7 @@ extension Config {
 			let legacyNoizKeyFile = Constants.bolDirectory.appendingPathComponent("noiz_key")
 			config.apiKeys[.noiz] = try? String(contentsOf: legacyNoizKeyFile, encoding: .utf8)
 		}
+		AccountsMigration.apply(config: &config)
 		config.save()  // writes back new defaults and the current shape
 		return config
 	}
