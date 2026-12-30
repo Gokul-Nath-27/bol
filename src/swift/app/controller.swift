@@ -130,12 +130,13 @@ final class Controller {
 	/// Numbers each request sent to the brain; an `idle` for an older one is stale.
 	private var requestSeq = 0
 	/// Background results and questions that arrived mid-conversation, spoken once Bol is free (see `drain`).
-	private let store = InboxStore(file: Constants.inboxFile)
+	let store = InboxStore(file: Constants.inboxFile)
 	/// What the badge, the menu bar and the updates list show.
 	let inboxModel = InboxModel.shared
 	let missionModel = MissionModel.shared
 	private(set) lazy var badge = InboxBadge(model: inboxModel, hud: hud)
 	private var inbox: [InboxItem] { store.items }
+	private(set) lazy var remote = RemoteAdapter(controller: self)
 	/// You pressed Esc twice in a row: the queue waits until you ask for it.
 	private var isQueueHeld = false
 	/// When the first of a burst of results arrived (see `InboxSpeech.batchPause`).
@@ -236,6 +237,7 @@ final class Controller {
 		startDrainWatchdog()
 		goIdle()
 		inboxChanged()
+		remote.apply(config: config)
 		announceItemsFromBefore()
 		Log.info(message: "bol: ready")
 		AVCaptureDevice.requestAccess(for: .audio) { isGranted in
@@ -410,6 +412,26 @@ final class Controller {
 		onStateChange?()
 	}
 
+	/// A request from the Android app: out of sight like a background request, and the reply goes back to the phone.
+	func sendFromRemote(text: String, files: [URL]) {
+		summaryIds = []
+		if brainTask != .working { isThreadShown = false }
+		lastPrompt = text.isEmpty ? "Attachment" : text
+		activity = ""
+		brainTask = .working
+		requestSeq += 1
+		brain.say(text: Self.message(text: text, files: files), seq: requestSeq)
+		Log.info(message: "remote: request sent to the brain")
+		onStateChange?()
+	}
+
+	func interruptFromRemote() {
+		guard brainTask == .working else { return }
+		brainTask = .cancelled
+		brain.interrupt()
+		onStateChange?()
+	}
+
 	/// What the brain receives: one "[Attached file: …]" line per dropped file, then what you said.
 	static func message(text: String, files: [URL]) -> String {
 		guard !files.isEmpty else { return text }
@@ -447,6 +469,7 @@ final class Controller {
 		applyDucking(config: newConfig)
 		updateDucking()
 		if hasStarted { applyDictation(settings: newConfig.dictation) }
+		remote.apply(config: newConfig)
 	}
 
 	/// Settings "Play Sample": speak without touching the conversation.
@@ -1019,11 +1042,14 @@ final class Controller {
 	}
 
 	private func handleBrain(event: BrainBridge.Event) {
+		defer { remote.observe(event: event) }
 		switch event {
 		case .ready:
 			onBrainState?(.ready)
 		case .tool(_, _, _?):
 			break  // tasks stay out of the way
+		case .narration:
+			break  // only the final result is spoken; the phone shows the narration
 		case .screen(_, _?):
 			showUsingComputer()
 		case .result(let text, let isError, let job?, _, let resultId):
@@ -1117,6 +1143,7 @@ final class Controller {
 			case .working, .idle: break
 			}
 			if isError { brainTask = .idle }  // a failed session reports nothing further
+			if remote.claim(reply: text, isError: isError, isDelegated: isDelegated) { return }
 			Log.info(message: "reply\(isError ? " (error)" : "")\(isDelegated ? " (handed to a task)" : ""): \(text)")
 			if !isThreadShown, isDelegated, !isError {
 				return  // "On it" was already shown; the task reports when it's done
@@ -1233,6 +1260,7 @@ final class Controller {
 		Log.info(
 			message:
 				"inbox: + \(item.id) [\(name)]\(isError ? " error" : "") unread=\(unreadItems.count) voice=\(state)")
+		remote.added(item: item)
 		onStateChange?()
 		if !isUrgent, state == .idle {
 			if wasQuiet { burstStartedAt = now }

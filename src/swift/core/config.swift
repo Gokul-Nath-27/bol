@@ -1,4 +1,5 @@
 import Foundation
+import RemoteBridge
 
 /// User-editable settings, persisted at ~/.bol/config.json.
 ///
@@ -43,6 +44,9 @@ struct Config: Codable, Equatable {
 	var hasCompletedOnboarding = false
 	/// The Terms and Privacy Policy the user agreed to in setup, and when. Kept only on this Mac.
 	var acceptedTerms: AcceptedTerms? = nil
+	/// Lets the Bol Android app reach this Mac over Tailscale (Settings → Remote). Off until switched on.
+	var isRemoteEnabled = false
+	var remotePort = RemoteAPI.defaultPort
 
 	/// Bol starts only once the current Terms are agreed to (see `Constants.termsVersion`).
 	var hasAcceptedCurrentTerms: Bool { acceptedTerms?.version == Constants.termsVersion }

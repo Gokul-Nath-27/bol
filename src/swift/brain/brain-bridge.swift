@@ -7,6 +7,8 @@ final class BrainBridge {
 	enum Event {
 		case ready
 		case tool(name: String, summary: String, job: String?)
+		/// Interim narration from the brain, before its final result.
+		case narration(text: String, job: String?)
 		/// `isDelegated`: the thread's turn only handed the request to a task, so the reply is an acknowledgement.
 		/// `resultId` is stable for one result, so a replayed event is recognised (the inbox ignores it twice).
 		case result(text: String, isError: Bool, job: String?, isDelegated: Bool, resultId: String?)
@@ -296,7 +298,7 @@ final class BrainBridge {
 	private enum Message: Decodable {
 		case ready
 		case tool(name: String, summary: String, job: String?)
-		case text(String)
+		case text(String, job: String?)
 		case result(text: String, isError: Bool, job: String?, isDelegated: Bool, resultId: String?)
 		case interrupted
 		case idle(seq: Int)
@@ -333,7 +335,7 @@ final class BrainBridge {
 					name: try c.decode(String.self, forKey: .name),
 					summary: try c.decode(String.self, forKey: .summary),
 					job: job)
-			case .text: self = .text(try c.decode(String.self, forKey: .text))
+			case .text: self = .text(try c.decode(String.self, forKey: .text), job: job)
 			case .result where try c.decodeIfPresent(Bool.self, forKey: .isInterrupted) == true:
 				self = .interrupted
 			case .result:
@@ -411,7 +413,7 @@ final class BrainBridge {
 			restartCount = 0
 			onEvent?(.ready)
 		case .tool(let name, let summary, let job): onEvent?(.tool(name: name, summary: summary, job: job))
-		case .text: break  // interim narration; only the final result is spoken
+		case .text(let text, let job): onEvent?(.narration(text: text, job: job))
 		case .result(let text, let isError, let job, let isDelegated, let resultId):
 			onEvent?(.result(text: text, isError: isError, job: job, isDelegated: isDelegated, resultId: resultId))
 		case .interrupted: onEvent?(.interrupted)
