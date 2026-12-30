@@ -1594,6 +1594,13 @@ final class HUD {
 			let action = String(tool.split(separator: "_").last ?? "")
 			return ("globe", s.isEmpty ? "Chrome · \(pretty(name: action))" : s)
 		}
+		if tool.hasPrefix("mcp__bol-phone__") {
+			return (
+				"iphone",
+				s.isEmpty
+					? "On your phone · \(pretty(name: String(tool.dropFirst("mcp__bol-phone__phone_".count))))" : s
+			)
+		}
 		if tool == "mcp__bol__look_at_screen" { return ("eye", s.isEmpty ? "Looking at your screen" : s) }
 		if tool.hasPrefix("mcp__bol__") {
 			// Bol's own computer control (src/typescript/control.ts).

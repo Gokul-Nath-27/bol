@@ -59,6 +59,7 @@ import { loadCustomServers, type CustomServers } from './mcp-config'
 import { catalogueModels, fetchApiModels, listedModels, type ApiModel } from './models'
 import { emit, log } from './protocol'
 import { makeBolTools } from './screen'
+import { currentPhoneStatus, makePhoneServer, PHONE_PROMPT, PHONE_SERVER, phoneSignature, phoneSummary } from './phone'
 import { exhaustiveGuard } from './utils'
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -247,7 +248,7 @@ class Conversation {
 			if (isSynced) log({ msg: `session ${resume} history copied to the ${account.name} account` })
 		}
 		const append =
-			prompt + SAFETY_PROMPT + (this.taskName == null ? THREAD_TASK_PROMPT : taskPrompt({ name: this.taskName }) + MISSION_TASK_PROMPT)
+			prompt + SAFETY_PROMPT + PHONE_PROMPT + (this.taskName == null ? THREAD_TASK_PROMPT : taskPrompt({ name: this.taskName }) + MISSION_TASK_PROMPT)
 		if (origin.kind === 'resume' && resume != null) {
 			this.lastActivityAt = (await lastActivity({ sessionId: resume }))?.getTime() ?? Date.now()
 		}
@@ -676,7 +677,17 @@ class Conversation {
 	/** The user's servers plus Bol's own, which always keeps its name. */
 	private mcpServers({ custom }: { custom: CustomServers }) {
 		// An SDK MCP server connects to one query at a time, so each conversation has its own.
-		return { ...custom.servers, bol: this.bolTools }
+		const phone = this.phoneServer()
+		return { ...custom.servers, bol: this.bolTools, ...(phone == null ? {} : { [PHONE_SERVER]: phone }) }
+	}
+
+	private phone: { signature: string; server: ReturnType<typeof makePhoneServer> } | null = null
+
+	private phoneServer() {
+		const status = currentPhoneStatus()
+		const signature = phoneSignature({ status })
+		if (this.phone?.signature !== signature) this.phone = { signature, server: makePhoneServer({ status }) }
+		return this.phone.server
 	}
 
 	/** Settings picked another model: the session uses it from its next turn, no restart. */
@@ -714,7 +725,7 @@ class Conversation {
 			emit({
 				type: 'mcpStatus',
 				servers: statuses
-					.filter((s) => s.name !== 'bol')
+					.filter((s) => s.name !== 'bol' && s.name !== PHONE_SERVER)
 					.map((s) => ({
 						name: s.name,
 						status: s.status,
@@ -1167,6 +1178,7 @@ function summarizeTool({ name, input: inp }: { name: string; input: any }): stri
 	if (name === 'Glob' || name === 'Grep') return String(inp?.pattern ?? '')
 	if (name === 'mcp__bol__key' || name === 'mcp__bol__hold_key') return String(inp?.text ?? '')
 	if (name === 'mcp__bol__open_application') return String(inp?.app ?? '')
+	if (name.startsWith(`mcp__${PHONE_SERVER}__`)) return phoneSummary({ name, input: inp })
 	return ''
 }
 
@@ -1189,6 +1201,12 @@ export async function reloadCustomServers() {
 	log({
 		msg: `mcp.json: ${Object.keys(custom.servers).length} server(s)${custom.problems.length > 0 ? `, ${custom.problems.length} problem(s)` : ''}`,
 	})
+	await Promise.all(liveConversations().map((c) => c.applyMcpServers({ custom })))
+}
+
+/** The phone linked, dropped or changed its tools: every live conversation gets the new phone server. */
+export async function refreshPhoneServers() {
+	const custom = await loadCustomServers()
 	await Promise.all(liveConversations().map((c) => c.applyMcpServers({ custom })))
 }
 

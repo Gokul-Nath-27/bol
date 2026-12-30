@@ -1104,6 +1104,8 @@ final class Controller {
 					"mcp: \(servers.joined(separator: ", "))\(problems.isEmpty ? "" : " | problems: \(problems.joined(separator: "; "))")"
 			)
 			onMCPStatus?(report)
+		case .phone:
+			break  // the remote adapter relays it to the phone
 		case .control(let id, let action):
 			showUsingComputer()
 			computer.perform(action: action) { [weak self] result in

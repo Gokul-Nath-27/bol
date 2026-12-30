@@ -59,6 +59,7 @@ final class FakeBackend: RemoteBackend {
 	}
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = CommandLine.arguments
 let port = UInt16(arguments.dropFirst().first ?? "") ?? 18765
 let tokenFile = arguments.dropFirst(2).first
@@ -77,5 +78,19 @@ MainActor.assumeIsolated {
 	bridge.start(port: port)
 	print("bol-remote-dev on port \(port)")
 	print("pairing: \(bridge.pairingURI(name: "dev") ?? "-")")
+	print("phone: type `<tool> <json args>`, e.g. phone_open_app {\"name\":\"YouTube\"}")
+	bridge.phone.onChange = { print("phone: \($0.isConnected ? "linked, \($0.tools.map(\.name))" : "offline")") }
+	let phone = bridge.phone
+	Thread.detachNewThread {
+		while let line = readLine() {
+			let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+			guard let tool = parts.first else { continue }
+			let args = parts.count > 1 ? (try? JSONDecoder().decode(JSONValue.self, from: Data(parts[1].utf8))) : nil
+			Task {
+				let outcome = await phone.run(tool: tool, version: 1, args: args ?? .object([:]))
+				print("phone \(tool): \(outcome.isError ? "error: " : "")\(outcome.text)")
+			}
+		}
+	}
 }
 RunLoop.main.run()

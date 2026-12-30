@@ -1,4 +1,5 @@
 import Foundation
+import RemoteBridge
 
 /// Runs the bundled brain (Claude Agent SDK) and exchanges JSON lines with it.
 /// The protocol mirrors brain/src/protocol.ts.
@@ -18,6 +19,7 @@ final class BrainBridge {
 		case idle(seq: Int)
 		/// The brain wants the Mac operated (a click, a screenshot…); answer with `controlResult`.
 		case control(id: String, action: ControlAction)
+		case phone(id: String, tool: String, v: Int, args: JSONValue)
 		/// How the MCP servers are doing (sent as they connect, when mcp.json changes, or on request).
 		case mcpStatus(MCPStatusReport)
 		case screen(reason: String, job: String?)
@@ -218,6 +220,10 @@ final class BrainBridge {
 	func controlResult(id: String, result: ControlResult) {
 		send(command: .controlResult(id: id, text: result.text, isError: result.isError, images: result.imagePaths))
 	}
+	func phoneResult(id: String, outcome: PhoneOutcome) {
+		send(command: .phoneResult(id: id, text: outcome.text, isError: outcome.isError))
+	}
+	func phoneStatus(_ status: PhoneStatus) { send(command: .phoneStatus(status)) }
 	func interrupt() { send(command: .interrupt) }
 	func reset() { send(command: .reset) }
 	/// Makes an earlier thread the conversation again.
@@ -235,6 +241,8 @@ final class BrainBridge {
 		case reset
 		case continueSession(sessionId: String)
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
+		case phoneResult(id: String, text: String, isError: Bool)
+		case phoneStatus(PhoneStatus)
 		case mcpStatus
 		case models
 		case setModel(model: String)
@@ -242,7 +250,7 @@ final class BrainBridge {
 		case accounts
 
 		private enum Key: String, CodingKey {
-			case type, text, job, seq, id, isError, images, sessionId, name, model, settings
+			case type, text, job, seq, id, isError, images, sessionId, name, model, settings, connected, tools, locked
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -290,6 +298,16 @@ final class BrainBridge {
 				try container.encode(text, forKey: .text)
 				try container.encode(isError, forKey: .isError)
 				try container.encode(images, forKey: .images)
+			case .phoneResult(let id, let text, let isError):
+				try container.encode("phoneResult", forKey: .type)
+				try container.encode(id, forKey: .id)
+				try container.encode(text, forKey: .text)
+				try container.encode(isError, forKey: .isError)
+			case .phoneStatus(let status):
+				try container.encode("phoneStatus", forKey: .type)
+				try container.encode(status.isConnected, forKey: .connected)
+				try container.encode(status.tools, forKey: .tools)
+				try container.encode(status.isLocked, forKey: .locked)
 			}
 		}
 	}
@@ -303,6 +321,7 @@ final class BrainBridge {
 		case interrupted
 		case idle(seq: Int)
 		case control(id: String, action: ControlAction)
+		case phone(id: String, tool: String, v: Int, args: JSONValue)
 		case mcpStatus(MCPStatusReport)
 		case screen(reason: String, job: String?)
 		case task(job: String, name: String, status: TaskStatus, update: MissionUpdate, sessionId: String?)
@@ -314,7 +333,7 @@ final class BrainBridge {
 		case log(String)
 
 		private enum Kind: String, Decodable {
-			case ready, tool, text, result, idle, control, mcpStatus, screen, task, skills, models, accounts,
+			case ready, tool, text, result, idle, control, phone, mcpStatus, screen, task, skills, models, accounts,
 				mcpSignIn, mcpSignInDone, log
 		}
 		private enum Key: String, CodingKey {
@@ -322,7 +341,7 @@ final class BrainBridge {
 				action, servers,
 				problems, status, skills, models, url, error, sessionId, state, step, question, account, tokens,
 				costUsd,
-				activityAt
+				activityAt, v, args
 		}
 
 		init(from decoder: Decoder) throws {
@@ -353,6 +372,10 @@ final class BrainBridge {
 				self = .control(
 					id: try c.decode(String.self, forKey: .id),
 					action: try c.decode(ControlAction.self, forKey: .action))
+			case .phone:
+				self = .phone(
+					id: try c.decode(String.self, forKey: .id), tool: try c.decode(String.self, forKey: .name),
+					v: try c.decode(Int.self, forKey: .v), args: try c.decode(JSONValue.self, forKey: .args))
 			case .screen: self = .screen(reason: try c.decode(String.self, forKey: .reason), job: job)
 			case .task:
 				self = .task(
@@ -419,6 +442,7 @@ final class BrainBridge {
 		case .interrupted: onEvent?(.interrupted)
 		case .idle(let seq): onEvent?(.idle(seq: seq))
 		case .control(let id, let action): onEvent?(.control(id: id, action: action))
+		case .phone(let id, let tool, let v, let args): onEvent?(.phone(id: id, tool: tool, v: v, args: args))
 		case .mcpStatus(let report): onEvent?(.mcpStatus(report))
 		case .task(let job, let name, let status, let update, let sessionId):
 			onEvent?(.task(job: job, name: name, status: status))

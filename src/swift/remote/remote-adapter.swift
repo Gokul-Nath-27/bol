@@ -16,11 +16,39 @@ final class RemoteAdapter: RemoteBackend {
 
 	nonisolated init(controller: Controller) { self.controller = controller }
 
+	private func wirePhone() {
+		bridge.phone.onChange = { [weak self] status in
+			DispatchQueue.main.async {
+				Log.info(message: "phone: \(status.isConnected ? "linked, \(status.tools.count) tools" : "offline")")
+				self?.controller.brain.phoneStatus(status)
+			}
+		}
+	}
+
+	private func runPhone(id: String, tool: String, v: Int, args: JSONValue) {
+		guard isActive else {
+			controller.brain.phoneResult(
+				id: id,
+				outcome: PhoneOutcome(
+					text: "Remote access is off on this Mac, so the phone can't be reached.", isError: true))
+			return
+		}
+		Log.info(message: "phone: \(id) \(tool)")
+		let broker = bridge.phone
+		Task {
+			let outcome = await broker.run(tool: tool, version: v, args: args)
+			Log.info(
+				message: "phone: \(id) \(tool) \(outcome.isError ? "failed" : "done"): \(outcome.text.prefix(200))")
+			await MainActor.run { self.controller.brain.phoneResult(id: id, outcome: outcome) }
+		}
+	}
+
 	var deviceName: String { Host.current().localizedName ?? "Mac" }
 
 	nonisolated func apply(config: Config) {
 		MainActor.assumeIsolated {
 			if config.isRemoteEnabled {
+				if !isActive { wirePhone() }
 				isActive = true
 				bridge.start(port: UInt16(clamping: config.remotePort))
 			} else if isActive {
@@ -48,6 +76,14 @@ final class RemoteAdapter: RemoteBackend {
 	}
 
 	private func handle(event: BrainBridge.Event) {
+		switch event {
+		case .phone(let id, let tool, let v, let args):
+			return runPhone(id: id, tool: tool, v: v, args: args)
+		case .ready:
+			controller.brain.phoneStatus(isActive ? bridge.phone.status() : .offline)
+		default:
+			break
+		}
 		guard isActive else { return }
 		switch event {
 		case .tool(let name, let summary, nil):

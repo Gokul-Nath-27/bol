@@ -26,7 +26,7 @@ export const DEFAULT_PROMPT_FILE = join(BOL_DIR, 'default_system_prompt.md')
 // The user's own MCP servers (see mcp-config.ts); edited in Settings → Assistant or by hand.
 export const MCP_FILE = join(BOL_DIR, 'mcp.json')
 /** Server names Bol registers itself; a custom server can't take them. */
-export const RESERVED_MCP_NAMES = ['bol']
+export const RESERVED_MCP_NAMES = ['bol', 'bol-phone']
 
 export const IS_CHROME_ENABLED = process.env.BOL_CHROME !== '0'
 // Screen access: "auto" (Claude looks when needed) or "off".

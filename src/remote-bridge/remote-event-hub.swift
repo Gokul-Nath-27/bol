@@ -9,16 +9,27 @@ public struct SequencedEvent: Equatable {
 		text += String(decoding: event.payload(), as: UTF8.self)
 		return Data((text + "\n\n").utf8)
 	}
+
+	static func directFrame(_ event: RemoteEvent) -> Data {
+		Data("event: \(event.name)\ndata: \(String(decoding: event.payload(), as: UTF8.self))\n\n".utf8)
+	}
 }
 
 public final class EventHub {
 	public typealias Subscriber = (SequencedEvent) -> Void
 
+	private struct Subscription {
+		let device: String?
+		let live: Subscriber
+		let direct: (Data) -> Void
+	}
+
 	private let lock = NSLock()
 	private let capacity: Int
 	private var nextId = 1
 	private var buffer: [SequencedEvent] = []
-	private var subscribers: [UUID: Subscriber] = [:]
+	private var subscribers: [UUID: Subscription] = [:]
+	var onDeviceStream: ((String, Bool) -> Void)?
 
 	public init(capacity: Int = RemoteAPI.replayCapacity) { self.capacity = capacity }
 
@@ -29,25 +40,50 @@ public final class EventHub {
 		nextId += 1
 		buffer.append(sequenced)
 		if buffer.count > capacity { buffer.removeFirst(buffer.count - capacity) }
-		let targets = Array(subscribers.values)
+		let targets = subscribers.values.map(\.live)
 		lock.unlock()
 		for deliver in targets { deliver(sequenced) }
 		return sequenced
 	}
 
-	func subscribe(after lastId: Int?, replay: ([SequencedEvent]) -> Void, live: @escaping Subscriber) -> UUID {
+	@discardableResult
+	func send(_ event: RemoteEvent, toDevice device: String) -> Int {
 		lock.lock()
-		defer { lock.unlock() }
+		let targets = subscribers.values.filter { $0.device == device }.map(\.direct)
+		lock.unlock()
+		let frame = SequencedEvent.directFrame(event)
+		for deliver in targets { deliver(frame) }
+		return targets.count
+	}
+
+	func subscribe(
+		after lastId: Int?, device: String? = nil, replay: ([SequencedEvent]) -> Void,
+		live: @escaping Subscriber, direct: @escaping (Data) -> Void = { _ in }
+	) -> UUID {
+		lock.lock()
 		let token = UUID()
 		replay(lastId.map { last in buffer.filter { $0.id > last } } ?? [])
-		subscribers[token] = live
+		let isFirst = device.map { d in !subscribers.values.contains { $0.device == d } } ?? false
+		subscribers[token] = Subscription(device: device, live: live, direct: direct)
+		let notify = onDeviceStream
+		lock.unlock()
+		if isFirst, let device { notify?(device, true) }
 		return token
 	}
 
 	func unsubscribe(_ token: UUID) {
 		lock.lock()
-		subscribers[token] = nil
+		let device = subscribers.removeValue(forKey: token)?.device
+		let isLast = device.map { d in !subscribers.values.contains { $0.device == d } } ?? false
+		let notify = onDeviceStream
 		lock.unlock()
+		if isLast, let device { notify?(device, false) }
+	}
+
+	func hasStream(device: String) -> Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		return subscribers.values.contains { $0.device == device }
 	}
 
 	var latestId: Int {
