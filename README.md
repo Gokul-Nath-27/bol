@@ -23,7 +23,7 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
 
 - **Talk:** ⌘J, speak, Enter to send, Esc to stop. Replies are spoken (macOS, OpenAI or Noiz AI voices).
 - **Work:** every Claude Code tool, MCP servers, Claude in Chrome, and its own computer use.
-- **Models:** pick Opus, Sonnet, Haiku or Fable in Settings → Assistant; the model switches without restarting the brain.
+- **Models:** Settings → Assistant lists every model your Claude account can use, live from the Anthropic Models API (cached in `~/.bol/models.json`, so new releases appear with no Bol update); the model switches without restarting the brain.
 - **Tasks:** long jobs run in the background; Bol comes back when they're done.
 - **Never drops a result:** every finished task is saved to `~/.bol/inbox.jsonl` before it is spoken, so a restart
   or an Esc can't lose it. Results wait while Bol is speaking, listening or being typed to, then play in priority
@@ -44,12 +44,13 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
   or type into it alongside speech.
 - **Dictation:** hold fn in any app, speak, let go to paste. Optional.
 - **Threads and memory:** every conversation and step, kept in `~/.bol`.
-- **Two Claude accounts:** when one hits its 5-hour or weekly limit, Bol carries on with the next, same
-  conversation, and goes back once the limit resets. List them in `~/.bol/claude-accounts.json`
-  (`{"primary": "work", "accounts": [{"name": "work", "configDir": "~/.claude"}, {"name": "personal",
-  "configDir": "~/.claude-account2"}]}`) and sign each one in with `CLAUDE_CONFIG_DIR=<dir> claude`, then `/login`.
-  Settings → Assistant shows plan usage for every account (5-hour session and weekly bars), the account in use
-  first, with Primary and limit-reached labels.
+- **Claude accounts:** Settings → Accounts lists every Claude subscription Bol can run on, with session and weekly
+  usage. Add account asks for a name and opens Claude's sign-in in your browser (a new folder in
+  `~/.bol/accounts`); Import uses an existing Claude Code folder such as `~/.claude` as it is. Drag to set
+  priority. Smart (the default) picks the best account and moves on, same conversation, when one hits a limit;
+  Manual stays on the one you pick. Advanced holds the Smart strategy (priority, soonest reset, most headroom),
+  time rules and on/off per account. The list lives in `config.json` (`claudeAccounts`); the brain keeps which one
+  is active or limited in `claude-accounts-state.json`. Logins stay in Claude Code's own keychain entries.
 
 ## Develop
 

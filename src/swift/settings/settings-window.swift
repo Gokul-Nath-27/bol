@@ -68,6 +68,7 @@ struct SettingsView: View {
 						switch pane {
 						case .voice: VoicePane(model: model)
 						case .assistant: AssistantPane(model: model)
+						case .accounts: AccountsPane(model: model)
 						case .listening: ListeningPane(model: model)
 						case .dictation: DictationPane(model: model, history: model.dictations)
 						case .shortcuts: ShortcutsPane(model: model)
@@ -193,7 +194,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 	init(model: SettingsModel) { self.model = model }
 
-	func show() {
+	func show(pane: Pane? = nil) {
+		if let pane { UserDefaults.standard.set(pane.rawValue, forKey: "settingsPane") }
 		if window == nil {
 			let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
 			w.title = "Bol Settings"

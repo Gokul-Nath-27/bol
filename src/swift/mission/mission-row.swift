@@ -8,71 +8,91 @@ struct MissionRow: View {
 	@State private var reply = ""
 	@FocusState private var isReplyFocused: Bool
 
-	private var isQuiet: Bool { task.isQuiet(now: now) }
+	private var column: MissionColumn? { MissionOrder.column(of: task, now: now) }
+	private var isFailed: Bool { task.state == .failed }
 	private var isReplying: Bool { model.replyingId == task.id }
+	private var isStale: Bool { MissionOrder.isStale(task, now: now) }
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 6) {
-			HStack(alignment: .firstTextBaseline, spacing: 8) {
-				Circle().fill(dotColor).frame(width: 9, height: 9)
-				Text(task.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-				if isQuiet {
-					Text("quiet for \(task.quietMinutes(now: now)) min")
-						.font(.system(size: 11, weight: .medium))
-						.foregroundStyle(.orange)
-						.padding(.horizontal, 6).padding(.vertical, 1)
-						.background(Capsule().fill(Color.orange.opacity(0.15)))
-				}
-				Spacer(minLength: 8)
-				Text(timeText).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+		VStack(alignment: .leading, spacing: 0) {
+			Text(task.name).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+			if !task.step.isEmpty, !(task.isWaiting && !task.question.isEmpty) {
+				Text(task.step)
+					.font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 3)
 			}
-			Text(task.shownLine)
-				.font(.system(size: 12.5))
-				.foregroundStyle(task.isWaiting ? .primary : .secondary)
-				.lineLimit(task.isWaiting ? 4 : 1)
-				.padding(.leading, 17)
-			HStack(spacing: 10) {
-				Text(metaText).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
-				Spacer()
-				actions
+			if task.isWaiting, !task.question.isEmpty {
+				Text(task.question)
+					.font(.system(size: 12))
+					.foregroundStyle(Color.orange)
+					.lineLimit(4)
+					.padding(.horizontal, 9).padding(.vertical, 7)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
+					.padding(.top, 8)
 			}
-			.padding(.leading, 17)
+			if column == .running, let progress = task.progress {
+				ProgressView(value: progress).progressViewStyle(.linear).controlSize(.mini).padding(.top, 8)
+			}
+			if column == .needsYou { actions.padding(.top, 8) }
 			if isReplying {
-				HStack(spacing: 8) {
-					TextField("Reply to \(task.name)", text: $reply)
+				HStack(spacing: 6) {
+					TextField("Reply", text: $reply)
 						.textFieldStyle(.roundedBorder)
 						.focused($isReplyFocused)
 						.onSubmit(send)
 					Button("Send", action: send).disabled(reply.trimmingCharacters(in: .whitespaces).isEmpty)
 				}
-				.padding(.leading, 17)
+				.padding(.top, 8)
 				.onAppear { isReplyFocused = true }
 			}
+			meta.padding(.top, 8)
 		}
-		.padding(.horizontal, 12).padding(.vertical, 9)
-		.background(
-			RoundedRectangle(cornerRadius: 9, style: .continuous)
-				.fill(Color.primary.opacity(isSelected ? 0.09 : 0.035))
-		)
+		.padding(.horizontal, 11).padding(.vertical, 10)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
 		.overlay(
-			RoundedRectangle(cornerRadius: 9, style: .continuous)
-				.strokeBorder(Color.accentColor.opacity(isSelected ? 0.6 : 0), lineWidth: 1.5)
+			RoundedRectangle(cornerRadius: 8, style: .continuous)
+				.strokeBorder(
+					isSelected ? Color.accentColor.opacity(0.8) : Color.primary.opacity(0.08),
+					lineWidth: isSelected ? 1.5 : 1)
 		)
+		.opacity(column == .doneToday ? 0.8 : 1)
 		.contentShape(Rectangle())
-		.onTapGesture { model.selectedId = task.id }
+		.onTapGesture {
+			model.selectedId = task.id
+			model.onOpenThread(task.id)
+		}
 	}
 
 	private var actions: some View {
 		HStack(spacing: 6) {
-			Button(isReplying ? "Cancel" : "Reply") {
-				model.replyingId = isReplying ? nil : task.id
-				reply = ""
+			if isFailed {
+				Button("Retry") { model.retry(id: task.id) }.buttonStyle(MissionButtonStyle(isPrimary: true))
+			} else {
+				Button(isReplying ? "Cancel" : "Reply") {
+					model.replyingId = isReplying ? nil : task.id
+					reply = ""
+				}
+				.buttonStyle(MissionButtonStyle(isPrimary: true))
 			}
-			if task.state == .running { Button("Stop") { model.onStop(task.id) } }
-			Button("Open thread") { model.onOpenThread(task.id) }
+			Button("Open") { model.onOpenThread(task.id) }.buttonStyle(MissionButtonStyle(isPrimary: false))
 		}
-		.buttonStyle(.link)
-		.font(.system(size: 11.5, weight: .medium))
+	}
+
+	private var meta: some View {
+		HStack(spacing: 6) {
+			if isFailed { MissionTag(text: "Failed", tint: .red) }
+			if let tag = task.modelName ?? task.account { MissionTag(text: tag, tint: nil) }
+			if let since = MissionOrder.sinceLabel(of: task, now: now) { MissionTag(text: since, tint: nil) }
+			if isStale {
+				MissionTag(text: "Stale", tint: .orange)
+			}
+			Text(timeText).font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
+			Spacer(minLength: 0)
+			if isStale {
+				Button("Close") { model.close(id: task.id) }.buttonStyle(MissionButtonStyle(isPrimary: false))
+			}
+		}
 	}
 
 	private func send() {
@@ -80,40 +100,77 @@ struct MissionRow: View {
 		reply = ""
 	}
 
-	private var dotColor: Color {
-		switch task.state {
-		case .needsInput: return .orange
-		case .blocked: return .red
-		case .failed: return .red.opacity(0.7)
-		case .running: return isQuiet ? .yellow : .green
-		case .done: return task.isUnread ? .blue : .gray
-		}
-	}
-
 	private var timeText: String {
+		let elapsed = { (from: Date) in MissionOrder.elapsed(seconds: now.timeIntervalSince(from)) }
+		var parts: [String] = []
 		switch task.state {
-		case .running: return MissionOrder.elapsed(seconds: now.timeIntervalSince(task.startedAt))
-		case .needsInput, .blocked:
-			return "waiting " + MissionOrder.elapsed(seconds: now.timeIntervalSince(task.activityAt))
-		case .failed, .done: return MissionOrder.elapsed(seconds: now.timeIntervalSince(task.activityAt)) + " ago"
+		case .running: parts.append(elapsed(task.startedAt))
+		case .needsInput, .blocked, .failed: parts.append(elapsed(task.activityAt))
+		case .done:
+			parts.append(task.activityAt.formatted(date: .omitted, time: .shortened))
+			parts.append(MissionOrder.elapsed(seconds: task.activityAt.timeIntervalSince(task.startedAt)))
 		}
-	}
-
-	private var metaText: String {
-		var parts: [String] = [stateTitle]
-		if task.tokens > 0 { parts.append(MissionOrder.tokenText(task.tokens)) }
-		if task.costUsd > 0 { parts.append(String(format: "$%.2f", task.costUsd)) }
-		if let account = task.account { parts.append(account) }
+		if column == .running, let index = task.stepIndex, let total = task.stepTotal, total > 0 {
+			parts.append("step \(index) of \(total)")
+		}
 		return parts.joined(separator: " · ")
 	}
+}
 
-	private var stateTitle: String {
-		switch task.state {
-		case .running: return isQuiet ? "Running, quiet" : "Running"
-		case .needsInput: return "Needs your answer"
-		case .blocked: return "Blocked"
-		case .failed: return "Failed"
-		case .done: return task.isUnread ? "Done, unread" : "Done"
+struct MissionHistoryRow: View {
+	let task: MissionTask
+	@ObservedObject var model: MissionModel
+
+	var body: some View {
+		HStack(alignment: .firstTextBaseline, spacing: 10) {
+			Circle().fill(task.state == .failed ? Color.red : Color.secondary.opacity(0.6)).frame(width: 7, height: 7)
+			VStack(alignment: .leading, spacing: 2) {
+				Text(task.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+				if !task.step.isEmpty {
+					Text(task.step).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+				}
+			}
+			Spacer(minLength: 8)
+			if task.state == .failed { MissionTag(text: "Failed", tint: .red) }
+			if task.isClosed { MissionTag(text: "Closed", tint: nil) }
+			Text(task.activityAt.formatted(date: .omitted, time: .shortened))
+				.font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
 		}
+		.padding(.horizontal, 12).padding(.vertical, 8)
+		.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+		.contentShape(Rectangle())
+		.onTapGesture {
+			model.selectedId = task.id
+			model.onOpenThread(task.id)
+		}
+	}
+}
+
+struct MissionTag: View {
+	let text: String
+	let tint: Color?
+
+	var body: some View {
+		Text(text)
+			.font(.system(size: 10.5, weight: .semibold))
+			.foregroundStyle(tint ?? Color.secondary)
+			.padding(.horizontal, 6).padding(.vertical, 1)
+			.background(
+				RoundedRectangle(cornerRadius: 4).fill((tint ?? Color.primary).opacity(tint == nil ? 0.08 : 0.16)))
+	}
+}
+
+struct MissionButtonStyle: ButtonStyle {
+	let isPrimary: Bool
+
+	func makeBody(configuration: Configuration) -> some View {
+		configuration.label
+			.font(.system(size: 11.5, weight: .medium))
+			.padding(.horizontal, 10).padding(.vertical, 3)
+			.foregroundStyle(isPrimary ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+			.background(
+				RoundedRectangle(cornerRadius: 5).fill(isPrimary ? Color.primary : Color.primary.opacity(0.14))
+			)
+			.opacity(configuration.isPressed ? 0.7 : 1)
 	}
 }

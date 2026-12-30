@@ -1,34 +1,62 @@
 import Foundation
 
-enum MissionTier: Int, CaseIterable {
-	case needsYou, failed, doneUnread, running, earlier
+enum MissionColumn: Int, CaseIterable {
+	case needsYou, running, doneToday
 
 	var title: String {
 		switch self {
 		case .needsYou: return "Needs you"
-		case .failed: return "Failed"
-		case .doneUnread: return "Done"
 		case .running: return "Running"
-		case .earlier: return "Earlier"
+		case .doneToday: return "Done today"
 		}
 	}
 }
 
+struct MissionDayGroup {
+	let day: Date
+	let tasks: [MissionTask]
+}
+
 enum MissionOrder {
-	static func tier(of task: MissionTask) -> MissionTier {
+	static let staleAfterDays = 2
+
+	static func column(of task: MissionTask, now: Date = Date(), calendar: Calendar = .current) -> MissionColumn? {
+		if task.isClosed { return nil }
 		switch task.state {
 		case .needsInput, .blocked: return .needsYou
-		case .failed: return task.isUnread ? .failed : .earlier
-		case .done: return task.isUnread ? .doneUnread : .earlier
+		case .failed: return task.isUnread ? .needsYou : nil
 		case .running: return .running
+		case .done: return calendar.isDate(task.activityAt, inSameDayAs: now) ? .doneToday : nil
 		}
 	}
 
+	static func carryOverDays(of task: MissionTask, now: Date = Date(), calendar: Calendar = .current) -> Int {
+		guard let column = column(of: task, now: now, calendar: calendar), column != .doneToday else { return 0 }
+		let from = calendar.startOfDay(for: task.startedAt)
+		let to = calendar.startOfDay(for: now)
+		return max(0, calendar.dateComponents([.day], from: from, to: to).day ?? 0)
+	}
+
+	static func isStale(_ task: MissionTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+		carryOverDays(of: task, now: now, calendar: calendar) > staleAfterDays
+	}
+
+	static func sinceLabel(of task: MissionTask, now: Date = Date(), calendar: Calendar = .current) -> String? {
+		guard carryOverDays(of: task, now: now, calendar: calendar) > 0 else { return nil }
+		let formatter = DateFormatter()
+		formatter.calendar = calendar
+		formatter.timeZone = calendar.timeZone
+		formatter.locale = Locale(identifier: "en_US_POSIX")
+		formatter.dateFormat = "EEE"
+		return "since " + formatter.string(from: task.startedAt)
+	}
+
 	static func isOrdered(_ a: MissionTask, before b: MissionTask) -> Bool {
-		let (ta, tb) = (tier(of: a), tier(of: b))
-		if ta != tb { return ta.rawValue < tb.rawValue }
-		if ta == .needsYou {
-			if a.state != b.state { return a.state == .needsInput }
+		let waitingA = a.isWaiting
+		let waitingB = b.isWaiting
+		if waitingA != waitingB { return waitingA }
+		if waitingA || a.state == .failed || b.state == .failed {
+			if a.state != b.state { return a.state == .needsInput || b.state == .failed }
 			return a.activityAt < b.activityAt
 		}
 		if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }
@@ -39,11 +67,26 @@ enum MissionOrder {
 		tasks.sorted(by: isOrdered)
 	}
 
-	static func sections(tasks: [MissionTask], filter: String) -> [(tier: MissionTier, tasks: [MissionTask])] {
+	static func board(
+		tasks: [MissionTask], filter: String, now: Date = Date(), calendar: Calendar = .current
+	) -> [(column: MissionColumn, tasks: [MissionTask])] {
 		let shown = sorted(tasks.filter { matches(task: $0, filter: filter) })
-		return MissionTier.allCases.compactMap { tier in
-			let inTier = shown.filter { Self.tier(of: $0) == tier }
-			return inTier.isEmpty ? nil : (tier, inTier)
+		return MissionColumn.allCases.map { column in
+			(column, shown.filter { Self.column(of: $0, now: now, calendar: calendar) == column })
+		}
+	}
+
+	static func history(
+		tasks: [MissionTask], filter: String, now: Date = Date(), calendar: Calendar = .current
+	) -> [MissionDayGroup] {
+		let past = tasks.filter {
+			column(of: $0, now: now, calendar: calendar) == nil && $0.state != .running && !$0.isWaiting
+				&& matches(task: $0, filter: filter)
+		}
+		let grouped = Dictionary(grouping: past) { calendar.startOfDay(for: $0.activityAt) }
+		return grouped.keys.sorted(by: >).map { day in
+			MissionDayGroup(
+				day: day, tasks: grouped[day, default: []].sorted { ($0.activityAt, $0.id) > ($1.activityAt, $1.id) })
 		}
 	}
 
@@ -55,16 +98,20 @@ enum MissionOrder {
 		return words.allSatisfy { haystack.contains($0) }
 	}
 
-	static func attentionCount(tasks: [MissionTask]) -> Int {
-		tasks.filter { [.needsYou, .failed].contains(tier(of: $0)) }.count
+	static func attentionCount(tasks: [MissionTask], now: Date = Date()) -> Int {
+		tasks.filter { column(of: $0, now: now) == .needsYou }.count
+	}
+
+	static func activeCount(tasks: [MissionTask], now: Date = Date()) -> Int {
+		tasks.filter { [.needsYou, .running].contains(column(of: $0, now: now)) }.count
 	}
 
 	static func waitingCount(tasks: [MissionTask]) -> Int {
 		tasks.filter(\.isWaiting).count
 	}
 
-	static func nextNeedingMe(tasks: [MissionTask], after current: String?) -> String? {
-		let queue = sorted(tasks).filter { [.needsYou, .failed].contains(tier(of: $0)) }
+	static func nextNeedingMe(tasks: [MissionTask], after current: String?, now: Date = Date()) -> String? {
+		let queue = sorted(tasks).filter { column(of: $0, now: now) == .needsYou }
 		guard !queue.isEmpty else { return nil }
 		guard let current, let index = queue.firstIndex(where: { $0.id == current }) else { return queue[0].id }
 		return queue[(index + 1) % queue.count].id
@@ -79,6 +126,7 @@ enum MissionOrder {
 		if total < 60 { return "\(total)s" }
 		if total < 3600 { return "\(total / 60)m" }
 		let hours = total / 3600
+		if hours >= 24 { return "\(hours / 24)d" }
 		let minutes = (total % 3600) / 60
 		return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
 	}
@@ -95,8 +143,10 @@ enum MissionSummary {
 		let sorted = MissionOrder.sorted(tasks)
 		let running = sorted.filter { $0.state == .running }
 		let waiting = sorted.filter(\.isWaiting)
-		let failed = sorted.filter { MissionOrder.tier(of: $0) == .failed }
-		let finished = sorted.filter { MissionOrder.tier(of: $0) == .doneUnread }
+		let failed = sorted.filter { $0.state == .failed && MissionOrder.column(of: $0, now: now) == .needsYou }
+		let finished = sorted.filter {
+			$0.state == .done && $0.isUnread && MissionOrder.column(of: $0, now: now) != nil
+		}
 		if running.isEmpty && waiting.isEmpty && failed.isEmpty && finished.isEmpty {
 			return "Nothing is running and nothing needs you."
 		}

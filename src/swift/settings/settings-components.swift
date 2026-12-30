@@ -22,12 +22,13 @@ enum UI {
 // MARK: - Primitives
 
 enum Pane: String, CaseIterable, Identifiable {
-	case assistant, voice, listening, dictation, shortcuts, memory, general
+	case assistant, accounts, voice, listening, dictation, shortcuts, memory, general
 	var id: String { rawValue }
 	var title: String {
 		switch self {
 		case .voice: return "Voice"
 		case .assistant: return "Assistant"
+		case .accounts: return "Accounts"
 		case .listening: return "Listening"
 		case .dictation: return "Dictation"
 		case .shortcuts: return "Shortcuts"
@@ -39,6 +40,7 @@ enum Pane: String, CaseIterable, Identifiable {
 		switch self {
 		case .voice: return "waveform"
 		case .assistant: return "sparkle"
+		case .accounts: return "person.2"
 		case .listening: return "mic"
 		case .dictation: return "text.cursor"
 		case .shortcuts: return "keyboard"

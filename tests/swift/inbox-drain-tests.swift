@@ -247,38 +247,25 @@ import Testing
 		#expect(Intent.summaryReply(text: text) == nil)
 	}
 
-	@Test func aLongResultSpeaksItsFirstSentencesAndPointsAtTheScreen() {
+	@Test func aLongResultIsReadInFull() {
 		let long =
 			"I rewrote the icon set and exported every size. The app now uses the new set in all three places. "
 			+ "Then I updated the README with screenshots. Finally I ran the full test suite and it passed twice. See https://example.com/long/link for more detail on the exports."
-		let spoken = InboxSpeech.capped(text: long)
-		#expect(
-			spoken
-				== "I rewrote the icon set and exported every size. The app now uses the new set in all three places. The full text is on screen."
-		)
+		let spoken = InboxSpeech.plainSpeech(text: long)
+		#expect(spoken.contains("Finally I ran the full test suite and it passed twice."))
+		#expect(spoken.hasSuffix("for more detail on the exports."))
 		#expect(!spoken.contains("http"))
-	}
-
-	@Test func aShortResultIsReadWhole() {
-		#expect(InboxSpeech.capped(text: "Saved it to Downloads.") == "Saved it to Downloads.")
-		let threeShort = "Done. Saved to Downloads. Opened it."
-		#expect(InboxSpeech.capped(text: threeShort) == threeShort)
+		#expect(!spoken.contains("on screen"))
 	}
 
 	@Test func codeAndLinksAreNeverReadAloud() {
 		let text =
 			"Here is the fix:\n```swift\nlet x = 1\n```\nIt is in the file now. "
 			+ String(repeating: "More words follow. ", count: 12)
-		let spoken = InboxSpeech.capped(text: text)
+		let spoken = InboxSpeech.plainSpeech(text: text)
 		#expect(!spoken.contains("let x"))
-		#expect(spoken.hasSuffix("The full text is on screen."))
-	}
-
-	@Test func oneHugeSentenceIsCutAtTheWordCap() {
-		let huge = String(repeating: "word ", count: 200).trimmingCharacters(in: .whitespaces) + "."
-		let spoken = InboxSpeech.capped(text: huge)
-		#expect(spoken.split(separator: " ").count <= InboxSpeech.maxSpokenWords + 6)
-		#expect(spoken.hasSuffix("The full text is on screen."))
+		#expect(spoken.hasSuffix("More words follow."))
+		#expect(!spoken.contains("on screen"))
 	}
 }
 

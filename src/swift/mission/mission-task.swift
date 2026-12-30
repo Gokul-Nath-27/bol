@@ -23,10 +23,14 @@ struct MissionUpdate: Equatable {
 	var tokens: Int?
 	var costUsd: Double?
 	var activityAt: Date?
+	var modelName: String?
+	var stepIndex: Int?
+	var stepTotal: Int?
 
 	init(
 		state: MissionState? = nil, step: String? = nil, question: String? = nil, account: String? = nil,
-		tokens: Int? = nil, costUsd: Double? = nil, activityAt: Date? = nil
+		tokens: Int? = nil, costUsd: Double? = nil, activityAt: Date? = nil, modelName: String? = nil,
+		stepIndex: Int? = nil, stepTotal: Int? = nil
 	) {
 		self.state = state
 		self.step = step
@@ -35,6 +39,9 @@ struct MissionUpdate: Equatable {
 		self.tokens = tokens
 		self.costUsd = costUsd
 		self.activityAt = activityAt
+		self.modelName = modelName
+		self.stepIndex = stepIndex
+		self.stepTotal = stepTotal
 	}
 
 	init(json: [String: Any]) {
@@ -62,6 +69,15 @@ struct MissionTask: Identifiable, Equatable {
 	var sessionId: String?
 	var threadId: String?
 	var isUnread = false
+	var isClosed = false
+	var modelName: String?
+	var stepIndex: Int?
+	var stepTotal: Int?
+
+	var progress: Double? {
+		guard let stepIndex, let stepTotal, stepTotal > 0 else { return nil }
+		return min(1, max(0, Double(stepIndex) / Double(stepTotal)))
+	}
 
 	var isWaiting: Bool { state == .needsInput || state == .blocked }
 
@@ -84,6 +100,9 @@ struct MissionTask: Identifiable, Equatable {
 		if let tokens = update.tokens { self.tokens = tokens }
 		if let costUsd = update.costUsd { self.costUsd = costUsd }
 		if let activityAt = update.activityAt { self.activityAt = activityAt }
+		if let modelName = update.modelName { self.modelName = modelName }
+		if let stepIndex = update.stepIndex { self.stepIndex = stepIndex }
+		if let stepTotal = update.stepTotal { self.stepTotal = stepTotal }
 	}
 
 	init(record: TaskIndex.Record) {
@@ -100,6 +119,9 @@ struct MissionTask: Identifiable, Equatable {
 		costUsd = update.costUsd ?? 0
 		sessionId = record.sessionId
 		threadId = record.threadId
+		modelName = update.modelName
+		stepIndex = update.stepIndex
+		stepTotal = update.stepTotal
 	}
 
 	init(id: String, name: String, now: Date = Date()) {

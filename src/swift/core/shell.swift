@@ -24,17 +24,21 @@ enum Shell {
 	static var environment: [String: String] {
 		var env = ProcessInfo.processInfo.environment
 		env["PATH"] = augmentedPath
+		env.removeValue(forKey: "CLAUDE_CONFIG_DIR")
 		return env
 	}
 
 	/// Runs a program to completion (or until the timeout kills it) and returns its stdout.
 	@discardableResult
-	static func run(executable: URL, arguments: [String], timeoutSeconds: TimeInterval = 60) async -> Result {
+	static func run(
+		executable: URL, arguments: [String], environment extra: [String: String] = [:],
+		timeoutSeconds: TimeInterval = 60
+	) async -> Result {
 		await withCheckedContinuation { continuation in
 			let process = Process()
 			process.executableURL = executable
 			process.arguments = arguments
-			process.environment = environment
+			process.environment = environment.merging(extra) { _, new in new }
 			let pipe = Pipe()
 			process.standardOutput = pipe
 			process.standardError = FileHandle.nullDevice

@@ -5,6 +5,9 @@
 //                    | {type:"mcpSignIn", name}
 //                    | {type:"forgetThread", sessionId}: the user deleted that thread (and its tasks)
 //                    | {type:"setModel", model}: Settings picked another model; live sessions and new tasks use it
+//                    | {type:"models"}: Settings opened; answered with a `models` event
+//                    | {type:"accountsChanged", settings}: config.json's claudeAccounts changed; answered with `accounts`
+//                    | {type:"accounts"}: Settings opened; sign-ins are re-checked, then `accounts` is sent
 // stdout (to app):   {type:"ready"} | {type:"tool", name, summary} | {type:"text", text}
 //                    | {type:"result", text, isError, resultId, isInterrupted?, isDelegated?}
 //                    | {type:"screen", reason} | {type:"log", msg}
@@ -15,6 +18,10 @@
 //                    | {type:"skills", skills: [{name, description, argumentHint}]}: the skills Bol can use
 //                    | {type:"mcpSignIn", name, url, error}: a server's sign-in page was opened (or couldn't be)
 //                    | {type:"mcpSignInDone", name, status}: it connected, failed, or the sign-in timed out
+//                    | {type:"models", models: [{id, displayName, description, isRecommended}]}: the models the active
+//                      account can use, from the Models API (sent at startup and on request)
+//                    | {type:"accounts", active, reason, isAllLimited, resumesAt, accounts: [{id, status, limitedUntil}]}:
+//                      after every account decision and on request
 // {type:"mcpStatus"} on stdin asks for one; it's also sent when servers connect or mcp.json changes.
 // `control` asks the app to operate the Mac (see control.ts); it answers with
 // {type:"controlResult", id, text, isError, images} on stdin, `images` being JPEG paths to attach.
@@ -36,6 +43,9 @@ export const Command = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('mcpSignIn'), name: z.string().min(1) }),
 	z.object({ type: z.literal('forgetThread'), sessionId: z.string().regex(/^[0-9a-f-]{36}$/) }),
 	z.object({ type: z.literal('setModel'), model: z.string().min(1) }),
+	z.object({ type: z.literal('models') }),
+	z.object({ type: z.literal('accountsChanged'), settings: z.unknown() }),
+	z.object({ type: z.literal('accounts') }),
 	z.object({
 		type: z.literal('controlResult'),
 		id: z.string(),

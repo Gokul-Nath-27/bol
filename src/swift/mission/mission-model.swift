@@ -16,6 +16,7 @@ final class MissionModel: ObservableObject {
 
 	private var liveIds: Set<String> = []
 	private var unreadIds: Set<String> = []
+	private var closedIds: Set<String> = []
 	private var subscription: AnyCancellable?
 	private let file: URL
 
@@ -79,6 +80,21 @@ final class MissionModel: ObservableObject {
 		onReply(id, trimmed)
 	}
 
+	func retry(id: String, now: Date = Date()) {
+		guard let current = task(id: id) else { return }
+		apply(
+			job: id, name: current.name, update: MissionUpdate(state: .running, step: "Retrying", question: ""),
+			now: now)
+		onReply(id, "Please retry.")
+	}
+
+	func close(id: String) {
+		guard let current = task(id: id) else { return }
+		if current.state == .running { onStop(id) }
+		closedIds.insert(id)
+		replace(tasks: tasks)
+	}
+
 	func jumpToNext() {
 		selectedId = MissionOrder.nextNeedingMe(tasks: tasks, after: selectedId)
 	}
@@ -97,7 +113,10 @@ final class MissionModel: ObservableObject {
 
 	private func replace(tasks all: [MissionTask]) {
 		var marked = all
-		for index in marked.indices { marked[index].isUnread = unreadIds.contains(marked[index].id) }
+		for index in marked.indices {
+			marked[index].isUnread = unreadIds.contains(marked[index].id)
+			marked[index].isClosed = closedIds.contains(marked[index].id)
+		}
 		tasks = marked
 		onChange()
 	}

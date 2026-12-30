@@ -8,6 +8,7 @@ import SwiftUI
 
 struct AssistantPane: View {
 	@ObservedObject var model: SettingsModel
+	@AppStorage("settingsPane") private var paneRaw = Pane.assistant.rawValue
 	private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
 	/// Settings only shows panes once Claude Code is ready (see SettingsView), so the engine is known here.
@@ -40,7 +41,11 @@ struct AssistantPane: View {
 				Text("v\(e.claudeVersion ?? "?")").font(UI.body.monospacedDigit()).foregroundStyle(.secondary)
 			}
 			SettingsRow("Account", icon: "person.crop.circle") {
-				StatusDot(text: "\(e.account?.plan ?? "Claude") · signed in", color: .green)
+				HStack(spacing: 8) {
+					Text(model.activeAccount?.name ?? e.account?.plan ?? "Claude").font(UI.body).foregroundStyle(
+						.secondary)
+					Button("Switch…") { paneRaw = Pane.accounts.rawValue }.buttonStyle(SubtleButtonStyle())
+				}
 			}
 		}
 	}
@@ -49,14 +54,16 @@ struct AssistantPane: View {
 		VStack(alignment: .leading, spacing: 22) {
 			engineCard(engine: engine)
 			HealthCard(model: model)
-			UsageCard(model: model)
 			SettingsGroup(title: "Claude") {
 				SettingsRow("Model", icon: "sparkle") {
 					Select(
-						options: Self.claudeModels,
+						options: model.modelOptions.map {
+							SelectOption(id: $0.id, title: $0.title, subtitle: $0.subtitle)
+						},
 						selection: Binding(
 							get: { model.config.claudeModel.rawValue },
-							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) ?? .opus }))
+							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) }),
+						isSearchable: model.modelOptions.count > 8)
 				}
 				SettingsRow(
 					"Effort", icon: "gauge.with.dots.needle.50percent", help: "How hard Claude thinks before answering"
@@ -133,13 +140,13 @@ struct AssistantPane: View {
 				}
 			}
 		}
-		.onAppear { model.refreshPermissions() }
+		.onAppear {
+			model.refreshPermissions()
+			model.refreshModels()
+		}
 		.onReceive(tick) { _ in model.refreshPermissions() }
 	}
 
-	static let claudeModels = ClaudeModel.allCases.map {
-		SelectOption(id: $0.rawValue, title: $0.title, subtitle: $0.subtitle)
-	}
 	static let efforts = ClaudeEffort.allCases.map {
 		SelectOption(id: $0.rawValue, title: $0.title, subtitle: $0.subtitle)
 	}
@@ -276,7 +283,7 @@ struct HealthCard: View {
 		case .useOpenAIForListening:
 			(title, action) = ("Use OpenAI", { paneRaw = Pane.listening.rawValue })
 		case .signInToClaude:
-			(title, action) = ("Sign In", { Terminal.run(command: "\(ClaudeCode.shellPath) auth login") })
+			(title, action) = ("Sign In", { paneRaw = Pane.accounts.rawValue })
 		case .installClaudeCode:
 			(title, action) = ("Run Setup", { model.onRunSetup?() })
 		case .tryAgain, .checkConnection:
@@ -288,94 +295,6 @@ struct HealthCard: View {
 	}
 }
 
-/// Claude plan usage (same numbers as Claude Code's /usage): one card, or one per account when several are set up.
-struct UsageCard: View {
-	@ObservedObject var model: SettingsModel
-	private let refresh = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
-
-	var body: some View {
-		VStack(alignment: .leading, spacing: 22) {
-			if model.accountUsages.isEmpty {
-				SettingsGroup(title: "Plan usage", trailing: AnyView(controls(showsLink: true))) {
-					if model.usage.isEmpty {
-						SettingsRow(model.usageError == nil ? "Loading usage…" : "Usage unavailable", icon: "chart.bar")
-						{
-							if model.isLoadingUsage {
-								ProgressView().controlSize(.small)
-							} else if let e = model.usageError {
-								Text(e).font(UI.caption).foregroundStyle(.secondary)
-							}
-						}
-					}
-					ForEach(model.usage) { limit in
-						UsageRow(limit: limit)
-					}
-				}
-			} else {
-				ForEach(Array(model.accountUsages.enumerated()), id: \.element.id) { index, account in
-					AccountUsageCard(account: account, controls: AnyView(controls(showsLink: index == 0)))
-				}
-			}
-		}
-		.onAppear { model.loadUsage() }
-		.onReceive(refresh) { _ in model.loadUsage() }
-	}
-
-	private func controls(showsLink: Bool) -> some View {
-		HStack(spacing: 8) {
-			if let t = model.usageUpdatedAt {
-				TimelineView(.periodic(from: t, by: 30)) { ctx in
-					Text(updatedText(updatedAt: t, now: ctx.date)).font(UI.caption).foregroundStyle(.tertiary)
-				}
-			}
-			IconButton(symbol: "arrow.clockwise", help: "Refresh", isSpinning: model.isLoadingUsage) {
-				model.loadUsage()
-			}
-			if showsLink {
-				IconButton(symbol: "arrow.up.forward.square", help: "Open usage on claude.ai") {
-					NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!)
-				}
-			}
-		}
-	}
-
-	private func updatedText(updatedAt t: Date, now: Date) -> String {
-		let s = Int(now.timeIntervalSince(t))
-		return s < 45 ? "Updated just now" : "Updated \(s / 60)m ago"
-	}
-}
-
-/// One account's usage: its name with Primary / Active tags, then its limits, a limit-reached note or why
-/// the usage is unavailable.
-struct AccountUsageCard: View {
-	let account: AccountUsage
-	let controls: AnyView
-
-	var body: some View {
-		SettingsGroup(title: "Plan usage · \(account.title)", trailing: AnyView(tagsAndControls)) {
-			if let text = account.limitText() {
-				SettingsRow(text, icon: "exclamationmark.circle") { EmptyView() }
-			}
-			if let reason = account.unavailableReason {
-				SettingsRow("Usage unavailable", icon: "chart.bar") {
-					Text(reason).font(UI.caption).foregroundStyle(.secondary)
-				}
-			}
-			ForEach(account.limits) { limit in
-				UsageRow(limit: limit, showsActive: false)
-			}
-		}
-	}
-
-	private var tagsAndControls: some View {
-		HStack(spacing: 8) {
-			if account.isPrimary { UsageTag(text: "Primary") }
-			if account.isActive { UsageTag(text: "Active") }
-			controls
-		}
-	}
-}
-
 struct UsageTag: View {
 	let text: String
 
@@ -383,46 +302,6 @@ struct UsageTag: View {
 		Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
 			.padding(.horizontal, 5).padding(.vertical, 1)
 			.background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-	}
-}
-
-struct UsageRow: View {
-	let limit: PlanLimit
-	/// The API's own per-limit active flag; with several accounts the card tags the account instead.
-	var showsActive = true
-	@State private var shown: Double = 0
-
-	private var tint: Color {
-		switch limit.severity {
-		case .critical: return .red
-		case .warning: return .orange
-		case .normal: return limit.percent >= 90 ? .red : limit.percent >= 75 ? .orange : .green
-		}
-	}
-
-	var body: some View {
-		VStack(alignment: .leading, spacing: 8) {
-			HStack(alignment: .firstTextBaseline) {
-				Text(limit.title).font(UI.body)
-				if showsActive, limit.isActive { UsageTag(text: "Active") }
-				Spacer()
-				Text("\(Int(limit.percent.rounded()))% used").font(UI.body.monospacedDigit())
-					.foregroundStyle(limit.percent >= 75 ? tint : .secondary)
-			}
-			GeometryReader { geo in
-				ZStack(alignment: .leading) {
-					Capsule().fill(Color.primary.opacity(0.08))
-					Capsule().fill(tint.gradient)
-						.frame(width: max(limit.percent > 0 ? 4 : 0, geo.size.width * min(1, shown / 100)))
-				}
-			}
-			.frame(height: 6)
-			Text(PlanUsage.resetText(date: limit.resetsAt)).font(UI.caption).foregroundStyle(.secondary)
-		}
-		.padding(.horizontal, 14)
-		.padding(.vertical, 12)
-		.onAppear { withAnimation(.easeOut(duration: 0.6)) { shown = limit.percent } }
-		.onChange(of: limit.percent) { v in withAnimation(.easeOut(duration: 0.4)) { shown = v } }
 	}
 }
 

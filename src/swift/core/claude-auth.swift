@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 
 /// The Claude Code subscription login, read from the login keychain (the same credential
-/// `claude` itself uses) and refreshed through the installed Claude Code when needed.
+/// `claude` itself uses) and refreshed through the installed Claude Code when needed. Speech-to-text and the
+/// health checks use the active account's login, else the first other account that's signed in.
 enum ClaudeAuth {
 	struct Account: Equatable {
 		/// e.g. "Claude Max"; nil when the plan isn't recorded.
@@ -10,6 +11,7 @@ enum ClaudeAuth {
 	}
 
 	private struct Credentials: Sendable {
+		let configDir: String
 		let accessToken: String?
 		let hasRefreshToken: Bool
 		let expiresAt: Date
@@ -21,12 +23,25 @@ enum ClaudeAuth {
 		var cached: (credentials: Credentials, readAt: Date)?
 		var refresh: Task<Void, Never>?
 		var lastFailedRefresh: Date?
+		var configDirs = ["~/.claude"]
+
+		func use(configDirs dirs: [String]) {
+			let next = dirs.isEmpty ? ["~/.claude"] : dirs
+			guard next != configDirs else { return }
+			configDirs = next
+			cached = nil
+		}
 
 		func credentials() async -> Credentials? {
 			if let cached, -cached.readAt.timeIntervalSinceNow < ClaudeAuth.cacheSeconds { return cached.credentials }
-			let credentials = await ClaudeAuth.readCredentials()
-			cached = credentials.map { ($0, Date()) }
-			return credentials
+			var found: Credentials?
+			for dir in configDirs {
+				guard let credentials = await ClaudeAuth.readCredentials(configDir: dir) else { continue }
+				found = credentials
+				if credentials.accessToken != nil || credentials.hasRefreshToken { break }
+			}
+			cached = found.map { ($0, Date()) }
+			return found
 		}
 
 		func forget() { cached = nil }
@@ -44,15 +59,17 @@ enum ClaudeAuth {
 			{
 				return
 			}
+			let env = ClaudeLogin.environment(configDir: cached?.credentials.configDir ?? configDirs[0])
 			let task = Task {
 				guard let claude = ClaudeCode.executable else { return }
 				Log.info(message: "auth: token missing/expiring, asking Claude Code to refresh")
-				await Shell.run(executable: claude, arguments: ["auth", "status"], timeoutSeconds: 30)
+				await Shell.run(
+					executable: claude, arguments: ["auth", "status"], environment: env, timeoutSeconds: 30)
 				self.forget()
 				if await ClaudeAuth.validToken(marginSeconds: ClaudeAuth.refreshMarginSeconds) != nil { return }
 				// Any real request forces a refresh.
 				await Shell.run(
-					executable: claude, arguments: ["-p", "Reply with just: ok", "--model", "haiku"],
+					executable: claude, arguments: ["-p", "Reply with just: ok", "--model", "haiku"], environment: env,
 					timeoutSeconds: 90)
 				self.forget()
 			}
@@ -80,6 +97,23 @@ enum ClaudeAuth {
 		if let token = await validToken(marginSeconds: refreshMarginSeconds) { return token }
 		await store.refreshLogin(isUserAction: isUserAction)
 		return await validToken(marginSeconds: 0)
+	}
+
+	/// The folders to take the login from, best first (the active account, then the others).
+	static func use(configDirs: [String]) async { await store.use(configDirs: configDirs) }
+
+	/// Whether `configDir` has a Claude Code login stored, without reading the secret.
+	static func hasStoredLogin(configDir: String) -> Bool {
+		let path = (configDir as NSString).expandingTildeInPath
+		if FileManager.default.fileExists(atPath: path + "/.credentials.json") { return true }
+		let process = Process()
+		process.executableURL = securityTool
+		process.arguments = ["find-generic-password", "-s", keychainService(configDir: path)]
+		process.standardOutput = FileHandle.nullDevice
+		process.standardError = FileHandle.nullDevice
+		guard (try? process.run()) != nil else { return false }
+		process.waitUntilExit()
+		return process.terminationStatus == 0
 	}
 
 	/// What reading one account's login (without touching it) found.
@@ -140,24 +174,28 @@ enum ClaudeAuth {
 	}
 
 	/// Shells out to /usr/bin/security: it's on the keychain item's ACL, so there's no prompt.
-	private static func readCredentials() async -> Credentials? {
+	private static func readCredentials(configDir: String) async -> Credentials? {
+		let path = (configDir as NSString).expandingTildeInPath
 		let result = await Shell.run(
-			executable: securityTool, arguments: ["find-generic-password", "-s", keychainService, "-w"],
-			timeoutSeconds: 10)
-		guard result.isSuccess,
-			let data = result.output.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+			executable: securityTool,
+			arguments: ["find-generic-password", "-s", keychainService(configDir: path), "-w"], timeoutSeconds: 10)
+		let json =
+			result.isSuccess
+			? result.output : (try? String(contentsOfFile: path + "/.credentials.json", encoding: .utf8))
+		guard let json,
+			let data = json.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
 			let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
 			let oauth = object["claudeAiOauth"] as? [String: Any]
 		else { return nil }
 		let expiresAtMs = (oauth["expiresAt"] as? NSNumber)?.doubleValue ?? 0
 		return Credentials(
-			accessToken: oauth["accessToken"] as? String,
+			configDir: configDir, accessToken: oauth["accessToken"] as? String,
 			hasRefreshToken: oauth["refreshToken"] is String,
 			expiresAt: Date(timeIntervalSince1970: expiresAtMs / 1000),
 			subscriptionType: oauth["subscriptionType"] as? String)
 	}
 
-	private static func planTitle(subscriptionType: String?) -> String? {
+	static func planTitle(subscriptionType: String?) -> String? {
 		switch subscriptionType?.lowercased() {
 		case "max": return "Claude Max"
 		case "pro": return "Claude Pro"

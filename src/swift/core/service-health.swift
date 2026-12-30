@@ -223,7 +223,7 @@ enum SpeechToTextOutage {
 		guard let token = await ClaudeAuth.accessToken() else {
 			let problem = ServiceProblem(
 				title: "Not signed in to Claude Code",
-				detail: "Sign in from Settings → Assistant, or run `claude auth login` in Terminal.",
+				detail: "Sign in from Settings → Accounts.",
 				fix: .signInToClaude)
 			statuses[.claudeAccount] = .problem(problem)
 			statuses[.speechToText] = config.speechToText.provider == .claude ? .problem(problem) : .ok("OpenAI")
@@ -233,7 +233,7 @@ enum SpeechToTextOutage {
 		statuses[.claudeAccount] = .ok(await ClaudeAuth.account()?.plan ?? "Signed in")
 
 		async let speech = checkSpeechToText(config: config, token: token)
-		async let usage = checkPlanUsage()
+		async let usage = checkPlanUsage(config: config)
 		statuses[.speechToText] = await speech
 		statuses[.planUsage] = await usage
 	}
@@ -258,22 +258,22 @@ enum SpeechToTextOutage {
 		return .ok("Claude · working")
 	}
 
-	private func checkPlanUsage() async -> Status {
-		// Several accounts: usage is fine while any account's can be read; one that can't is shown on its own card.
-		if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
-			let all = await PlanUsage.fetchAll(accounts: accounts)
-			if all.contains(where: { $0.unavailableReason == nil }) { return .ok("Available") }
-			let reasons = all.map { "\($0.title): \($0.unavailableReason ?? "unavailable")" }.joined(separator: ". ")
-			return .problem(ServiceProblem(title: "Usage unavailable", detail: reasons))
+	private func checkPlanUsage(config: Config) async -> Status {
+		let accounts = config.claudeAccounts.accounts.filter(\.isEnabled)
+		guard accounts.count > 1 else {
+			do {
+				_ = try await PlanUsage.fetch()
+				return .ok("Available")
+			} catch let problem as ServiceProblem {
+				return .problem(problem)
+			} catch {
+				return .problem(ServiceDiagnosis.planUsage(status: nil, error: error))
+			}
 		}
-		do {
-			_ = try await PlanUsage.fetch()
-			return .ok("Available")
-		} catch let problem as ServiceProblem {
-			return .problem(problem)
-		} catch {
-			return .problem(ServiceDiagnosis.planUsage(status: nil, error: error))
-		}
+		let all = await PlanUsage.fetchAll(accounts: accounts)
+		if all.values.contains(where: { $0.unavailableReason == nil }) { return .ok("Available") }
+		let reasons = accounts.map { "\($0.name): \(all[$0.id]?.unavailableReason ?? "unavailable")" }
+		return .problem(ServiceProblem(title: "Usage unavailable", detail: reasons.joined(separator: ". ")))
 	}
 
 	private func scheduleRecheck() {

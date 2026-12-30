@@ -56,6 +56,8 @@ final class SettingsModel: ObservableObject {
 	@Published var savedAt: Date?
 	/// The skills Bol can use, as the brain last reported them.
 	@Published var skills: [BrainBridge.Skill] = []
+	/// The models Claude Code last listed (cached on disk, built-in until it first answers).
+	@Published private(set) var modelCatalog = ModelCatalog.load()
 	/// MCP servers whose sign-in page is open, waiting for the user.
 	@Published var signingIn: Set<String> = []
 	/// Recent dictations (the controller's), for Settings → Dictation.
@@ -71,12 +73,17 @@ final class SettingsModel: ObservableObject {
 	@Published private(set) var prompts: Prompts?
 	@Published private(set) var engine: EngineStatus?
 	@Published private(set) var isCheckingEngine = false
-	@Published private(set) var usage: [PlanLimit] = []
-	/// One entry per account when several are configured; empty with a single account (then `usage` is shown).
-	@Published private(set) var accountUsages: [AccountUsage] = []
-	@Published private(set) var usageError: String?
-	@Published private(set) var isLoadingUsage = false
-	@Published private(set) var usageUpdatedAt: Date?
+
+	// Accounts
+	@Published var accountsReport: AccountsReport? {
+		didSet { applyAuthOrder() }
+	}
+	@Published var accountUsages: [String: AccountUsage] = [:]
+	/// `claude auth status` per account; emails stay in memory only.
+	@Published var accountStatuses: [String: ClaudeLogin.Status] = [:]
+	@Published var isLoadingUsage = false
+	@Published var usageUpdatedAt: Date?
+	@Published var signIn: AccountSignIn?
 	@Published private(set) var permissions = PermissionStatus.current()
 	/// The servers in ~/.bol/mcp.json, and how the brain last said they're doing.
 	@Published private(set) var mcpEntries: [MCPConfig.Entry] = []
@@ -99,6 +106,9 @@ final class SettingsModel: ObservableObject {
 	var onRestartBrain: (() -> Void)?
 	var onRunSetup: (() -> Void)?
 	var onRequestMCPStatus: (() -> Void)?
+	var onRequestModels: (() -> Void)?
+	var onRequestAccounts: (() -> Void)?
+	var loginSession: ClaudeLogin.Session?
 	var onSignIn: ((String) -> Void)?
 
 	private var keyChecks: [APIKeyID: Task<Void, Never>] = [:]
@@ -113,6 +123,19 @@ final class SettingsModel: ObservableObject {
 		self.isPersisting = isPersisting
 		self.config = config
 		for id in APIKeyID.allCases { checkKey(id: id) }
+	}
+
+	// MARK: Models
+
+	/// The model choices, keeping the current one even when Claude Code no longer lists it.
+	var modelOptions: [ModelCatalog.Entry] { modelCatalog.options(selected: config.claudeModel) }
+
+	func refreshModels() { onRequestModels?() }
+
+	func update(models: [ModelCatalog.Reported]) {
+		guard let catalog = ModelCatalog(reported: models), catalog != modelCatalog else { return }
+		modelCatalog = catalog
+		if isPersisting { catalog.save() }
 	}
 
 	// MARK: MCP servers
@@ -238,32 +261,6 @@ final class SettingsModel: ObservableObject {
 			engine = status
 			isCheckingEngine = false
 			if didBecomeReady { onEngineReady?() }
-		}
-	}
-
-	func loadUsage() {
-		guard !isLoadingUsage else { return }
-		isLoadingUsage = true
-		Task { @MainActor in
-			if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
-				let all = await PlanUsage.fetchAll(accounts: accounts)
-				withAnimation(.easeOut(duration: 0.25)) { accountUsages = all }
-				usageUpdatedAt = Date()
-				isLoadingUsage = false
-				return
-			}
-			accountUsages = []
-			do {
-				let limits = try await PlanUsage.fetch()
-				withAnimation(.easeOut(duration: 0.25)) { usage = limits }
-				usageError = nil
-				usageUpdatedAt = Date()
-			} catch let problem as ServiceProblem {
-				usageError = "\(problem.title). \(problem.detail)"
-			} catch {
-				usageError = error.localizedDescription
-			}
-			isLoadingUsage = false
 		}
 	}
 

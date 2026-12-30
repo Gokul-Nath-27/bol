@@ -40,12 +40,13 @@ import Testing
 		#expect(config.speechToText.openai.language == nil)
 	}
 
-	@Test func keepsEveryOfferedModel() throws {
-		for model in ClaudeModel.allCases {
-			let config = try Config.decoded(data: Data(#"{"claudeModel": "\#(model.rawValue)"}"#.utf8))
-			#expect(config.claudeModel == model)
+	@Test func keepsAnyStoredModel() throws {
+		for id in ModelCatalog.builtIn.entries.map(\.id) + ["claude-future-9"] {
+			let config = try Config.decoded(data: Data(#"{"claudeModel": "\#(id)"}"#.utf8))
+			#expect(config.claudeModel.rawValue == id)
 		}
-		#expect(try Config.decoded(data: Data(#"{"claudeModel": "claude-unknown"}"#.utf8)).claudeModel == .opus)
+		#expect(try Config.decoded(data: Data(#"{"claudeModel": "default"}"#.utf8)).claudeModel == .opus)
+		#expect(try Config.decoded(data: Data(#"{"claudeModel": ""}"#.utf8)).claudeModel == .opus)
 	}
 
 	@Test func fillsMissingKeysWithDefaults() throws {

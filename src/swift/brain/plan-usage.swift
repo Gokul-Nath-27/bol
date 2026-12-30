@@ -25,29 +25,12 @@ struct PlanLimit: Identifiable, Equatable {
 	let isActive: Bool
 }
 
-/// One Claude account's usage card: who it is, whether Bol is on it or it's out of limit, and its limits or why
-/// they couldn't be read.
-struct AccountUsage: Identifiable, Equatable {
-	let name: String
-	let isPrimary: Bool
-	/// The account Bol is really running on.
-	let isActive: Bool
-	/// When the account's limit resets, while it's limited.
-	let limitedUntil: Date?
+/// One account's limits, or why they couldn't be read.
+struct AccountUsage: Equatable {
 	let limits: [PlanLimit]
-	/// Short reason the usage couldn't be read.
 	let unavailableReason: String?
 
-	var id: String { name }
-
-	init(
-		account: ClaudeAccounts.Account, in accounts: ClaudeAccounts, result: Result<[PlanLimit], ServiceProblem>,
-		now: Date = Date()
-	) {
-		name = account.name
-		isPrimary = account.name == accounts.primary
-		isActive = account.name == accounts.active
-		limitedUntil = accounts.limitedUntil(name: account.name, now: now)
+	init(result: Result<[PlanLimit], ServiceProblem>) {
 		switch result {
 		case .success(let limits):
 			self.limits = limits
@@ -58,22 +41,8 @@ struct AccountUsage: Identifiable, Equatable {
 		}
 	}
 
-	/// The account Bol is running on first, the rest below it in their configured order.
-	static func activeFirst(_ usages: [AccountUsage]) -> [AccountUsage] {
-		usages.filter(\.isActive) + usages.filter { !$0.isActive }
-	}
-
-	/// "Work", "Personal".
-	var title: String { name.prefix(1).uppercased() + name.dropFirst() }
-
-	/// "Limit reached, available again at 9:00 PM" (with the day when it isn't today).
-	func limitText(now: Date = Date()) -> String? {
-		guard let limitedUntil else { return nil }
-		let style = DateFormatter()
-		style.dateStyle = Calendar.current.isDate(limitedUntil, inSameDayAs: now) ? .none : .medium
-		style.timeStyle = .short
-		return "Limit reached, available again at \(style.string(from: limitedUntil))"
-	}
+	var session: PlanLimit? { limits.first { $0.title == "Current session" } }
+	var weekly: PlanLimit? { limits.first { $0.title == "Weekly · all models" } }
 }
 
 /// Claude subscription usage, from the same endpoint Claude Code's /usage uses.
@@ -84,7 +53,7 @@ enum PlanUsage {
 	static func fetch() async throws -> [PlanLimit] {
 		guard let token = await ClaudeAuth.accessToken() else {
 			throw ServiceProblem(
-				title: "Not signed in to Claude Code", detail: "Sign in from Settings → Assistant.",
+				title: "Not signed in to Claude Code", detail: "Sign in from Settings → Accounts.",
 				fix: .signInToClaude)
 		}
 		return try await fetch(token: token, forgetsRejectedLogin: true)
@@ -96,32 +65,35 @@ enum PlanUsage {
 		case .token(let token): return try await fetch(token: token, forgetsRejectedLogin: false)
 		case .missing:
 			throw ServiceProblem(
-				title: "Not signed in", detail: "Sign in to this account with Claude Code.", fix: .signInToClaude)
+				title: "Not signed in", detail: "Sign in again from Settings → Accounts.", fix: .signInToClaude)
 		case .expired:
 			throw ServiceProblem(
 				title: "Login expired", detail: "Claude Code refreshes it the next time this account runs.")
 		}
 	}
 
-	/// Every configured account's usage, fetched side by side; a failure only affects its own account.
-	static func fetchAll(accounts: ClaudeAccounts, now: Date = Date()) async -> [AccountUsage] {
-		await withTaskGroup(of: (Int, AccountUsage).self) { group in
-			for (index, account) in accounts.accounts.enumerated() {
+	/// Every account's usage by id, fetched side by side; a failure only affects its own account.
+	static func fetchAll(accounts: [ClaudeAccountSettings.Account]) async -> [String: AccountUsage] {
+		await withTaskGroup(of: (String, AccountUsage).self) { group in
+			for account in accounts {
 				group.addTask {
-					let result: Result<[PlanLimit], ServiceProblem>
 					do {
-						result = .success(try await fetch(configDir: account.configDir))
+						return (
+							account.id, AccountUsage(result: .success(try await fetch(configDir: account.configDir)))
+						)
 					} catch let problem as ServiceProblem {
-						result = .failure(problem)
+						return (account.id, AccountUsage(result: .failure(problem)))
 					} catch {
-						result = .failure(ServiceDiagnosis.planUsage(status: nil, error: error))
+						return (
+							account.id,
+							AccountUsage(result: .failure(ServiceDiagnosis.planUsage(status: nil, error: error)))
+						)
 					}
-					return (index, AccountUsage(account: account, in: accounts, result: result, now: now))
 				}
 			}
-			var all: [(Int, AccountUsage)] = []
-			for await item in group { all.append(item) }
-			return AccountUsage.activeFirst(all.sorted { $0.0 < $1.0 }.map(\.1))
+			var all: [String: AccountUsage] = [:]
+			for await (id, usage) in group { all[id] = usage }
+			return all
 		}
 	}
 

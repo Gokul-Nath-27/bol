@@ -24,35 +24,145 @@ import Testing
 		return MissionModel(file: file)
 	}
 
-	@Test func ordersByWhatNeedsADecision() {
+	private var utc: Calendar {
+		var calendar = Calendar(identifier: .gregorian)
+		calendar.timeZone = TimeZone(identifier: "UTC")!
+		return calendar
+	}
+
+	private func day(_ offset: Int, hour: Int = 10) -> Date {
+		let start = utc.startOfDay(for: now)
+		return utc.date(byAdding: .hour, value: offset * 24 + hour, to: start)!
+	}
+
+	private func column(_ task: MissionTask, at date: Date? = nil) -> MissionColumn? {
+		MissionOrder.column(of: task, now: date ?? now, calendar: utc)
+	}
+
+	private func dated(_ id: String, _ state: MissionState, started: Date, active: Date? = nil) -> MissionTask {
+		var task = task(id, state)
+		task.startedAt = started
+		task.activityAt = active ?? started
+		return task
+	}
+
+	@Test func columnsFollowWhatNeedsADecision() {
+		#expect(column(task("a", .needsInput)) == .needsYou)
+		#expect(column(task("b", .blocked)) == .needsYou)
+		#expect(column(task("c", .failed, unread: true)) == .needsYou)
+		#expect(column(task("d", .running)) == .running)
+		#expect(column(task("e", .done)) == .doneToday)
+		#expect(column(task("f", .done, unread: true)) == .doneToday)
+	}
+
+	@Test func handledFailuresAndClosedTasksGoToHistory() {
+		#expect(column(task("a", .failed)) == nil)
+		var closed = task("b", .running)
+		closed.isClosed = true
+		#expect(column(closed) == nil)
+	}
+
+	@Test func boardOrdersEachColumn() {
 		let tasks = [
 			task("run-old", .running, ago: 600), task("run-new", .running, ago: 10),
-			task("read", .done), task("unread", .done, unread: true), task("fail", .failed, unread: true),
-			task("blocked", .blocked, ago: 30), task("asks", .needsInput, ago: 90),
+			task("fail", .failed, ago: 5, unread: true), task("blocked", .blocked, ago: 30),
+			task("asks", .needsInput, ago: 90), task("asks-new", .needsInput, ago: 20), task("done", .done),
 		]
-		let ids = MissionOrder.sorted(tasks).map(\.id)
-		#expect(ids == ["asks", "blocked", "fail", "unread", "run-new", "run-old", "read"])
+		let board = MissionOrder.board(tasks: tasks, filter: "", now: now, calendar: utc)
+		#expect(board.map(\.column) == [.needsYou, .running, .doneToday])
+		#expect(board[0].tasks.map(\.id) == ["asks", "asks-new", "blocked", "fail"])
+		#expect(board[1].tasks.map(\.id) == ["run-new", "run-old"])
+		#expect(board[2].tasks.map(\.id) == ["done"])
 	}
 
-	@Test func readFailuresAndDoneCollapseIntoEarlier() {
-		#expect(MissionOrder.tier(of: task("a", .failed)) == .earlier)
-		#expect(MissionOrder.tier(of: task("b", .done)) == .earlier)
-		#expect(MissionOrder.tier(of: task("c", .failed, unread: true)) == .failed)
-		#expect(MissionOrder.tier(of: task("d", .needsInput)) == .needsYou)
-	}
-
-	@Test func sectionsAreFilteredByNameStepAndQuestion() {
+	@Test func boardIsFilteredByNameStepAndQuestion() {
 		let tasks = [
 			task("a", .running, step: "Reading invoices"), task("b", .needsInput, question: "Which folder?"),
 		]
-		#expect(MissionOrder.sections(tasks: tasks, filter: "invoices").flatMap(\.tasks).map(\.id) == ["a"])
-		#expect(MissionOrder.sections(tasks: tasks, filter: "folder").flatMap(\.tasks).map(\.id) == ["b"])
-		#expect(MissionOrder.sections(tasks: tasks, filter: "nothing").isEmpty)
-		#expect(MissionOrder.sections(tasks: tasks, filter: "").count == 2)
+		func ids(_ filter: String) -> [String] {
+			MissionOrder.board(tasks: tasks, filter: filter, now: now, calendar: utc).flatMap(\.tasks).map(\.id)
+		}
+		#expect(ids("invoices") == ["a"])
+		#expect(ids("folder") == ["b"])
+		#expect(ids("nothing").isEmpty)
+		#expect(ids("").count == 2)
+	}
+
+	@Test func openTasksFromAnEarlierDayAreCarriedOver() {
+		let today = dated("a", .running, started: day(0, hour: 1))
+		let carried = dated("b", .needsInput, started: day(-1, hour: 23))
+		#expect(MissionOrder.carryOverDays(of: today, now: now, calendar: utc) == 0)
+		#expect(MissionOrder.sinceLabel(of: today, now: now, calendar: utc) == nil)
+		#expect(MissionOrder.carryOverDays(of: carried, now: now, calendar: utc) == 1)
+		#expect(MissionOrder.sinceLabel(of: carried, now: now, calendar: utc) == "since Thu")
+		#expect(column(carried) == .needsYou)
+	}
+
+	@Test func staleMeansCarriedOverMoreThanTwoDays() {
+		let twoDays = dated("a", .running, started: day(-2))
+		let threeDays = dated("b", .running, started: day(-3))
+		#expect(!MissionOrder.isStale(twoDays, now: now, calendar: utc))
+		#expect(MissionOrder.isStale(threeDays, now: now, calendar: utc))
+		let oldDone = dated("c", .done, started: day(-5))
+		#expect(!MissionOrder.isStale(oldDone, now: now, calendar: utc))
+	}
+
+	@Test func doneTasksMoveToHistoryAtMidnight() {
+		let finished = dated("a", .done, started: day(0, hour: 8), active: day(0, hour: 20))
+		let beforeMidnight = utc.date(byAdding: .minute, value: -1, to: day(1, hour: 0))!
+		#expect(column(finished, at: beforeMidnight) == .doneToday)
+		#expect(column(finished, at: day(1, hour: 0)) == nil)
+		let board = MissionOrder.board(tasks: [finished], filter: "", now: day(1, hour: 0), calendar: utc)
+		#expect(board.flatMap(\.tasks).isEmpty)
+		let history = MissionOrder.history(tasks: [finished], filter: "", now: day(1, hour: 0), calendar: utc)
+		#expect(history.map(\.tasks.count) == [1])
+	}
+
+	@Test func historyGroupsByDayNewestFirstAndSearches() {
+		let tasks = [
+			dated("old", .done, started: day(-2, hour: 9)), dated("recent", .done, started: day(-1, hour: 9)),
+			dated("recent-late", .done, started: day(-1, hour: 9), active: day(-1, hour: 18)),
+			dated("failed", .failed, started: day(-1, hour: 12)), dated("run", .running, started: day(-1)),
+			dated("today", .done, started: day(0, hour: 1)),
+		]
+		let groups = MissionOrder.history(tasks: tasks, filter: "", now: now, calendar: utc)
+		#expect(groups.map(\.day) == [utc.startOfDay(for: day(-1)), utc.startOfDay(for: day(-2))])
+		#expect(groups[0].tasks.map(\.id) == ["recent-late", "failed", "recent"])
+		#expect(groups[1].tasks.map(\.id) == ["old"])
+		let found = MissionOrder.history(tasks: tasks, filter: "task old", now: now, calendar: utc)
+		#expect(found.flatMap(\.tasks).map(\.id) == ["old"])
+	}
+
+	@Test func closingATaskMovesItToHistory() throws {
+		let model = try model()
+		var stopped: [String] = []
+		model.onStop = { stopped.append($0) }
+		model.apply(job: "a", name: "A", update: MissionUpdate(state: .running), now: now)
+		model.close(id: "a")
+		#expect(stopped == ["a"])
+		#expect(MissionOrder.column(of: model.task(id: "a")!, now: now) == nil)
+	}
+
+	@Test func retryRestartsAFailedTask() throws {
+		let model = try model()
+		var sent: [String] = []
+		model.onReply = { id, _ in sent.append(id) }
+		model.apply(job: "a", name: "A", update: MissionUpdate(state: .failed, step: "Boom"), now: now)
+		model.retry(id: "a", now: now)
+		#expect(sent == ["a"])
+		#expect(model.task(id: "a")?.state == .running)
+	}
+
+	@Test func progressNeedsAKnownStepCount() {
+		var running = task("a", .running)
+		#expect(running.progress == nil)
+		running.stepIndex = 3
+		running.stepTotal = 5
+		#expect(running.progress == 0.6)
 	}
 
 	@Test func jumpCyclesThroughTasksNeedingYou() {
-		let tasks = [task("a", .needsInput, ago: 50), task("b", .failed, unread: true), task("c", .running)]
+		let tasks = [task("a", .needsInput, ago: 50), task("b", .failed, ago: 10, unread: true), task("c", .running)]
 		#expect(MissionOrder.nextNeedingMe(tasks: tasks, after: nil) == "a")
 		#expect(MissionOrder.nextNeedingMe(tasks: tasks, after: "a") == "b")
 		#expect(MissionOrder.nextNeedingMe(tasks: tasks, after: "b") == "a")
@@ -111,9 +221,9 @@ import Testing
 	@Test func unreadComesFromTheInbox() throws {
 		let model = try model()
 		model.apply(job: "a", name: "A", update: MissionUpdate(state: .done), now: now)
-		#expect(MissionOrder.tier(of: model.task(id: "a")!) == .earlier)
+		#expect(model.task(id: "a")?.isUnread == false)
 		model.setUnread(taskIds: ["a"])
-		#expect(MissionOrder.tier(of: model.task(id: "a")!) == .doneUnread)
+		#expect(model.task(id: "a")?.isUnread == true)
 	}
 
 	@Test func oldRecordsWithoutStatusFieldsStillLoad() throws {
@@ -193,6 +303,7 @@ import Testing
 		#expect(MissionOrder.elapsed(seconds: 42) == "42s")
 		#expect(MissionOrder.elapsed(seconds: 125) == "2m")
 		#expect(MissionOrder.elapsed(seconds: 3900) == "1h 5m")
+		#expect(MissionOrder.elapsed(seconds: 3 * 86400 + 600) == "3d")
 		#expect(MissionOrder.tokenText(1500) == "1k tok")
 		#expect(MissionOrder.menuBarText(attention: 0) == "")
 		#expect(MissionOrder.menuBarText(attention: 2) == "!2")

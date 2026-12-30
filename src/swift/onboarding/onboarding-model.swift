@@ -49,7 +49,7 @@ enum ClaudeCodeCheck: Equatable {
 enum AccountCheck: Equatable {
 	case checking
 	case signedOut
-	/// Sign-in is running in Terminal; Bol watches for the login.
+	/// Claude's sign-in is open in the browser; Bol continues when it finishes.
 	case signingIn
 	/// Signed in, but the subscription didn't answer (expired login, or no Pro/Max plan).
 	case notWorking(reason: String)
@@ -83,6 +83,7 @@ final class OnboardingModel: ObservableObject {
 	var findDictationApps: () -> [DictationApp] = { DictationApps.installed() }
 	/// Config, API keys, voice samples and permission status are shared with Settings.
 	let settings: SettingsModel
+	private var loginSession: ClaudeLogin.Session?
 	var onFinish: (() -> Void)?
 
 	/// A background watcher for the current step (install, sign-in, permissions); one at a time.
@@ -230,21 +231,38 @@ final class OnboardingModel: ObservableObject {
 	/// Signed in is not enough: the subscription must answer, since speech-to-text runs on it.
 	func checkAccount() {
 		account = .checking
-		Task { @MainActor in account = await Self.verifyAccount() }
+		Task { @MainActor in
+			account = await Self.verifyAccount()
+			if case .ready = account { adoptDefaultFolder() }
+		}
 	}
 
+	/// Signs in to the first account's folder, or Claude Code's own ~/.claude on a fresh install.
 	func signIn() {
 		guard ClaudeCode.executable != nil else {
 			step = .claudeCode
 			return
 		}
-		Terminal.run(command: "\(ClaudeCode.shellPath) auth login")
+		let configDir = settings.accounts.first?.configDir ?? "~/.claude"
+		loginSession?.cancel()
+		let session = ClaudeLogin.Session(configDir: configDir)
+		loginSession = session
 		account = .signingIn
-		watch { [weak self] in
-			guard await ClaudeAuth.account() != nil else { return false }
-			self?.account = await Self.verifyAccount()
-			return true
+		session.start { [weak self, weak session] result in
+			guard let self, let session, session === self.loginSession else { return }
+			self.loginSession = nil
+			Task { @MainActor in
+				await ClaudeAuth.forgetCachedLogin()
+				if case .success = result { self.adoptDefaultFolder() }
+				self.account = await Self.verifyAccount()
+			}
 		}
+	}
+
+	private func adoptDefaultFolder() {
+		guard settings.accounts.isEmpty else { return }
+		settings.config.claudeAccounts.add(.init(id: "default", name: "Claude", configDir: "~/.claude"))
+		settings.applyAuthOrder()
 	}
 
 	private static func verifyAccount() async -> AccountCheck {
