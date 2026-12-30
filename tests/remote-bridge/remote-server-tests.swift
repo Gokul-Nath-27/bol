@@ -47,10 +47,10 @@ struct Harness {
 	let port = UInt16.random(in: 20000..<40000)
 	let uploads = FileManager.default.temporaryDirectory.appendingPathComponent("up-\(UUID().uuidString)")
 
-	init() {
+	init(voice: RemoteVoice? = nil) {
 		bridge = RemoteBridge(
 			backend: backend, vault: TokenVault(store: MemoryTokenStore(token: token)), uploadsDirectory: uploads,
-			log: { _ in })
+			voice: voice, log: { _ in })
 		bridge.start(port: port)
 	}
 

@@ -64,7 +64,8 @@ certificate named "Bol Local Signing" in Keychain Access (or set `BOL_LOCAL_IDEN
 
 ```
 src/swift/        the menu-bar app (app, audio, speech-to-text, text-to-speech, hud, dictation, threads, settings…)
-src/remote-bridge/ RemoteBridge: the HTTP + SSE server the Bol Android app talks to (off by default, Settings → Remote)
+src/remote-bridge/ RemoteBridge: the HTTP + SSE server the Bol Android app talks to (off by default, Settings → Remote);
+                  its voice routes let the phone listen and speak through the Mac's own providers
 src/remote-dev/   bol-remote-dev: RemoteBridge on a fake backend, for curl and phone UI work
 src/typescript/   the brain: Claude Agent SDK, compiled to one executable
 tests/swift/      Swift Testing suites
