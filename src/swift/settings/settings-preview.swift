@@ -14,6 +14,7 @@ enum SettingsPreview {
 			let content: AnyView
 			switch pane {
 			case .assistant: content = AnyView(AssistantPane(model: model))
+			case .accounts: content = AnyView(AccountsPane(model: sampleAccounts()))
 			case .voice: content = AnyView(VoicePane(model: model))
 			case .listening: content = AnyView(ListeningPane(model: model))
 			case .dictation: content = AnyView(DictationPane(model: model, history: model.dictations))
@@ -37,6 +38,26 @@ enum SettingsPreview {
 				to: URL(fileURLWithPath: directory).appendingPathComponent("\(pane.rawValue).png"))
 		}
 		renderWindow(to: directory)
+	}
+
+	/// Three accounts: one active, one limited, one signed out.
+	@MainActor static func sampleAccounts() -> SettingsModel {
+		var config = Config()
+		config.claudeAccounts.strategy = .soonestReset
+		config.claudeAccounts.accounts = [
+			.init(id: "work", name: "Work", configDir: "~/.claude"),
+			.init(id: "personal", name: "Personal", configDir: "~/.claude-account2"),
+			.init(id: "k3f9q2", name: "Side project", configDir: "~/.bol/accounts/k3f9q2"),
+		]
+		let model = SettingsModel(config: config)
+		model.accountsReport = AccountsReport(
+			active: "work", reason: "Work resets its weekly limit first (Fri 9:30 AM)",
+			accounts: [
+				.init(id: "work", status: .ok),
+				.init(id: "personal", status: .limited, limitedUntil: Date() + 3 * 3600),
+				.init(id: "k3f9q2", status: .signedOut),
+			])
+		return model
 	}
 
 	/// The real window, built the way SettingsWindowController builds it, on each pane.

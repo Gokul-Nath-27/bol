@@ -73,14 +73,17 @@ final class SettingsModel: ObservableObject {
 	@Published private(set) var prompts: Prompts?
 	@Published private(set) var engine: EngineStatus?
 	@Published private(set) var isCheckingEngine = false
-	@Published private(set) var usage: [PlanLimit] = []
-	/// One entry per account when several are configured; empty with a single account (then `usage` is shown).
-	@Published private(set) var accountUsages: [AccountUsage] = []
-	@Published private(set) var isSmartSelection = true
-	@Published private(set) var accountPreference: AccountPreference?
-	@Published private(set) var usageError: String?
-	@Published private(set) var isLoadingUsage = false
-	@Published private(set) var usageUpdatedAt: Date?
+
+	// Accounts
+	@Published var accountsReport: AccountsReport? {
+		didSet { applyAuthOrder() }
+	}
+	@Published var accountUsages: [String: AccountUsage] = [:]
+	/// `claude auth status` per account; emails stay in memory only.
+	@Published var accountStatuses: [String: ClaudeLogin.Status] = [:]
+	@Published var isLoadingUsage = false
+	@Published var usageUpdatedAt: Date?
+	@Published var signIn: AccountSignIn?
 	@Published private(set) var permissions = PermissionStatus.current()
 	/// The servers in ~/.bol/mcp.json, and how the brain last said they're doing.
 	@Published private(set) var mcpEntries: [MCPConfig.Entry] = []
@@ -104,6 +107,8 @@ final class SettingsModel: ObservableObject {
 	var onRunSetup: (() -> Void)?
 	var onRequestMCPStatus: (() -> Void)?
 	var onRequestModels: (() -> Void)?
+	var onRequestAccounts: (() -> Void)?
+	var loginSession: ClaudeLogin.Session?
 	var onSignIn: ((String) -> Void)?
 
 	private var keyChecks: [APIKeyID: Task<Void, Never>] = [:]
@@ -256,46 +261,6 @@ final class SettingsModel: ObservableObject {
 			engine = status
 			isCheckingEngine = false
 			if didBecomeReady { onEngineReady?() }
-		}
-	}
-
-	func setSmartSelection(_ isSmart: Bool) {
-		guard let accounts = ClaudeAccounts.load() else { return }
-		ClaudeAccounts.save(isSmart: isSmart)
-		isSmartSelection = isSmart
-		updatePreference(primary: accounts.primary)
-	}
-
-	private func updatePreference(primary: String) {
-		accountPreference = AccountPreference.choose(
-			usages: accountUsages, primary: primary, isSmart: isSmartSelection)
-	}
-
-	func loadUsage() {
-		guard !isLoadingUsage else { return }
-		isLoadingUsage = true
-		Task { @MainActor in
-			if let accounts = ClaudeAccounts.load(), accounts.accounts.count > 1 {
-				let all = await PlanUsage.fetchAll(accounts: accounts)
-				withAnimation(.easeOut(duration: 0.25)) { accountUsages = all }
-				isSmartSelection = accounts.isSmart
-				updatePreference(primary: accounts.primary)
-				usageUpdatedAt = Date()
-				isLoadingUsage = false
-				return
-			}
-			accountUsages = []
-			do {
-				let limits = try await PlanUsage.fetch()
-				withAnimation(.easeOut(duration: 0.25)) { usage = limits }
-				usageError = nil
-				usageUpdatedAt = Date()
-			} catch let problem as ServiceProblem {
-				usageError = "\(problem.title). \(problem.detail)"
-			} catch {
-				usageError = error.localizedDescription
-			}
-			isLoadingUsage = false
 		}
 	}
 

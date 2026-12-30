@@ -68,6 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		controller.onSkills = { [weak model] skills in model?.skills = skills }
 		controller.onModels = { [weak model] models in model?.update(models: models) }
 		model.onRequestModels = { [weak controller] in controller?.brain.requestModels() }
+		controller.onAccounts = { [weak self, weak model] report in
+			model?.accountsReport = report
+			self?.controllerChanged()
+		}
+		model.onRequestAccounts = { [weak controller] in controller?.brain.requestAccounts() }
+		model.applyAuthOrder()
 		controller.onMCPSignIn = { [weak model] name, isWaiting in
 			if isWaiting { model?.signingIn.insert(name) } else { model?.signingIn.remove(name) }
 		}
@@ -247,7 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		guard let session else { return }
 		session.icon.update(state: session.controller.state)
 		session.icon.setBadge(
-			count: session.controller.pendingCount, attention: session.controller.missionModel.attentionCount)
+			count: session.controller.pendingCount, attention: session.controller.missionModel.attentionCount,
+			isAllLimited: session.settings.model.accountsReport?.isAllLimited == true)
 		if let menu = session.statusItem.menu, menu.highlightedItem != nil || isMenuOpen { rebuild(menu: menu) }
 	}
 
@@ -311,6 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	func menuWillOpen(_ menu: NSMenu) {
 		isMenuOpen = true
+		if let model = session?.settings.model, model.accounts.count > 1,
+			(model.usageUpdatedAt?.timeIntervalSinceNow ?? -.infinity) < -300
+		{
+			model.loadUsage()
+		}
 		rebuild(menu: menu)
 	}
 
@@ -509,23 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.submenu = modelMenu
 		menu.addItem(model)
 
-		// Which Claude account Bol is on, when it can switch between several.
-		if let claude = ClaudeAccounts.load(), claude.accounts.count > 1 {
-			let account = NSMenuItem(title: "Claude Account: \(claude.active)", action: nil, keyEquivalent: "")
-			account.image = symbolImage(name: "person.2")
-			let accountMenu = NSMenu()
-			for entry in claude.accounts {
-				let row = item(title: claude.title(account: entry), action: nil)
-				row.state = entry.name == claude.active ? .on : .off
-				row.isEnabled = false
-				row.toolTip = entry.configDir
-				accountMenu.addItem(row)
-			}
-			account.submenu = accountMenu
-			account.toolTip =
-				"Bol moves to another account when this one hits its usage limit, and back once it resets."
-			menu.addItem(account)
-		}
+		if let account = accountMenuItem(model: session.settings.model) { menu.addItem(account) }
 
 		menu.addItem(.separator())
 		if config.dictation.isEnabled {
@@ -601,6 +597,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	@objc private func openSettings() { session?.settings.show() }
+	@objc private func manageAccounts() { session?.settings.show(pane: .accounts) }
+
+	/// Quick switch: Smart, or pin one account (Manual). Only with two or more accounts.
+	private func accountMenuItem(model: SettingsModel) -> NSMenuItem? {
+		let settings = model.config.claudeAccounts
+		guard settings.accounts.count > 1 else { return nil }
+		let active = model.activeAccount
+		let account = NSMenuItem(title: "Claude Account: \(active?.name ?? "…")", action: nil, keyEquivalent: "")
+		account.image = symbolImage(name: "person.2")
+		let submenu = NSMenu()
+		let smart = item(title: "Smart" + (active.map { " · now \($0.name)" } ?? ""), action: #selector(pickSmart))
+		smart.state = settings.mode == .smart ? .on : .off
+		smart.toolTip = model.accountsReport?.reason
+		submenu.addItem(smart)
+		submenu.addItem(.separator())
+		for entry in settings.accounts {
+			let row = item(title: accountTitle(model: model, account: entry), action: #selector(pickAccount(_:)))
+			row.representedObject = entry.id
+			row.state = settings.mode == .manual && settings.pinned == entry.id ? .on : .off
+			row.isEnabled = entry.isEnabled
+			submenu.addItem(row)
+		}
+		submenu.addItem(.separator())
+		submenu.addItem(item(title: "Manage Accounts…", action: #selector(manageAccounts)))
+		account.submenu = submenu
+		return account
+	}
+
+	private func accountTitle(model: SettingsModel, account: ClaudeAccountSettings.Account) -> String {
+		var parts = [account.name]
+		switch model.status(of: account) {
+		case .limited:
+			if let until = model.accountsReport?.entry(id: account.id)?.limitedUntil {
+				parts.append("until \(AccountsReport.clock(until))")
+			} else {
+				parts.append("limited")
+			}
+		case .signedOut: parts.append("sign in again")
+		case .disabled: parts.append("off")
+		case .ok:
+			if let weekly = model.accountUsages[account.id]?.weekly {
+				parts.append("\(Int(weekly.percent.rounded()))% wk")
+			}
+		}
+		return parts.joined(separator: " · ")
+	}
+
+	@objc private func pickSmart() { session?.settings.model.setMode(.smart) }
+
+	@objc private func pickAccount(_ sender: NSMenuItem) {
+		guard let id = sender.representedObject as? String else { return }
+		session?.settings.model.useNow(id: id)
+	}
 
 	@MainActor @objc private func openThreads() { session?.threads.show() }
 	@MainActor @objc private func openMission() { session?.mission.show() }
