@@ -44,6 +44,7 @@ import {
 	currentAccount,
 	isDefaultDir,
 	isSignedIn,
+	loadAccounts,
 	markLimited,
 	parseLimitText,
 	storeFor,
@@ -53,7 +54,7 @@ import {
 } from './accounts'
 
 import { loadCustomServers, type CustomServers } from './mcp-config'
-import { listedModels } from './models'
+import { catalogueModels, fetchApiModels, listedModels, type ApiModel } from './models'
 import { emit, log } from './protocol'
 import { makeBolTools } from './screen'
 import { exhaustiveGuard } from './utils'
@@ -720,9 +721,13 @@ class Conversation {
 	}
 
 	async reportModels() {
-		const models = await this.query?.supportedModels().catch(() => null)
-		if (models == null || models.length === 0) return
-		emit({ type: 'models', models: listedModels({ models }) })
+		const [sdk, api] = await Promise.all([
+			this.query?.supportedModels().catch(() => null),
+			liveCatalogue({ active: this.account }),
+		])
+		const models = api != null ? catalogueModels({ api, sdk: sdk ?? [] }) : listedModels({ models: sdk ?? [] })
+		if (models.length === 0) return
+		emit({ type: 'models', models })
 	}
 
 	/** Starts an MCP server's sign-in from this session (the tokens are Claude Code's, shared by every session). */
@@ -1173,6 +1178,26 @@ export async function setModel({ model }: { model: string }) {
 	const live = liveConversations()
 	await Promise.all(live.map((c) => c.applyModel({ model })))
 	log({ msg: `model: ${model} (${live.length} live session(s) switched)` })
+}
+
+/** The Models API's list for the active account, else the first other account that answers. */
+async function liveCatalogue({ active }: { active: Account | null }): Promise<ApiModel[] | null> {
+	const others = await loadAccounts()
+		.then((s) => s.accounts)
+		.catch(() => [] as Account[])
+	const candidates = [active ?? { name: 'default', configDir: '~/.claude' }, ...others]
+	const tried = new Set<string>()
+	for (const account of candidates) {
+		if (tried.has(account.configDir)) continue
+		tried.add(account.configDir)
+		try {
+			const models = await fetchApiModels({ account })
+			if (models != null && models.length > 0) return models
+		} catch (e) {
+			log({ msg: `models: ${account.name}: ${e}` })
+		}
+	}
+	return null
 }
 
 /** Settings opened: list the models the active account can use. */

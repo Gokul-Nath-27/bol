@@ -16,6 +16,7 @@ struct ModelCatalogTests {
 					description: "Sonnet 5.5 · Efficient for routine tasks"),
 				.init(id: "claude-sonnet-5-5", displayName: "Sonnet", description: "duplicate"),
 				.init(id: "claude-next-7-0", displayName: "Next", description: "A new model"),
+				.init(id: "claude-opus-4-5-20251101", displayName: "Opus 4.5", description: ""),
 			]))
 		#expect(
 			catalog.entries == [
@@ -24,6 +25,7 @@ struct ModelCatalogTests {
 					subtitle: "Recommended · Best for everyday, complex tasks"),
 				.init(id: "claude-sonnet-5-5", title: "Claude Sonnet 5.5", subtitle: "Efficient for routine tasks"),
 				.init(id: "claude-next-7-0", title: "Claude Next 7.0", subtitle: "A new model"),
+				.init(id: "claude-opus-4-5-20251101", title: "Claude Opus 4.5", subtitle: ""),
 			])
 	}
 

@@ -23,7 +23,7 @@ macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when
 
 - **Talk:** ⌘J, speak, Enter to send, Esc to stop. Replies are spoken (macOS, OpenAI or Noiz AI voices).
 - **Work:** every Claude Code tool, MCP servers, Claude in Chrome, and its own computer use.
-- **Models:** Settings → Assistant lists the models your installed Claude Code offers your account (cached in `~/.bol/models.json`, so new releases appear with no Bol update); the model switches without restarting the brain.
+- **Models:** Settings → Assistant lists every model your Claude account can use, live from the Anthropic Models API (cached in `~/.bol/models.json`, so new releases appear with no Bol update); the model switches without restarting the brain.
 - **Tasks:** long jobs run in the background; Bol comes back when they're done.
 - **Never drops a result:** every finished task is saved to `~/.bol/inbox.jsonl` before it is spoken, so a restart
   or an Esc can't lose it. Results wait while Bol is speaking, listening or being typed to, then play in priority

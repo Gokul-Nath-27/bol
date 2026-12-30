@@ -58,7 +58,8 @@ struct AssistantPane: View {
 						},
 						selection: Binding(
 							get: { model.config.claudeModel.rawValue },
-							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) }))
+							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) }),
+						isSearchable: model.modelOptions.count > 8)
 				}
 				SettingsRow(
 					"Effort", icon: "gauge.with.dots.needle.50percent", help: "How hard Claude thinks before answering"

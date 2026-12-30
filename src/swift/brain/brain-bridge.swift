@@ -24,7 +24,7 @@ final class BrainBridge {
 		case mission(job: String, name: String, update: MissionUpdate, sessionId: String?)
 		/// The skills Bol can use (the user's Claude Code skills, plugins' and projects').
 		case skills([Skill])
-		/// The models the active account can use, as Claude Code lists them.
+		/// The models the active account can use.
 		case models([ModelCatalog.Reported])
 		/// An MCP server's sign-in page was opened in the browser (`url`), or couldn't be (`error`).
 		case mcpSignIn(name: String, url: String?, error: String?)

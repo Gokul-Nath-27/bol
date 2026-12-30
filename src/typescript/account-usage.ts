@@ -32,7 +32,7 @@ export function keychainService({ configDir }: { configDir: string }): string {
 	return `${KEYCHAIN_SERVICE}-${createHash('sha256').update(path).digest('hex').slice(0, 8)}`
 }
 
-async function accessToken({ account }: { account: Account }): Promise<string | null> {
+export async function accessToken({ account }: { account: Account }): Promise<string | null> {
 	const dir = expandHome({ path: account.configDir })
 	let json: string | null = null
 	try {

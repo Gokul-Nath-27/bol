@@ -17,7 +17,7 @@
 //                    | {type:"mcpSignIn", name, url, error}: a server's sign-in page was opened (or couldn't be)
 //                    | {type:"mcpSignInDone", name, status}: it connected, failed, or the sign-in timed out
 //                    | {type:"models", models: [{id, displayName, description, isRecommended}]}: the models the active
-//                      account can use, as Claude Code lists them (sent at startup and on request)
+//                      account can use, from the Models API (sent at startup and on request)
 // {type:"mcpStatus"} on stdin asks for one; it's also sent when servers connect or mcp.json changes.
 // `control` asks the app to operate the Mac (see control.ts); it answers with
 // {type:"controlResult", id, text, isError, images} on stdin, `images` being JPEG paths to attach.

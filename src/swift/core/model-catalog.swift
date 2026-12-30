@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Claude models Bol offers, as the installed Claude Code lists them for the active account. The brain reports
+/// The Claude models Bol offers: the active account's live catalogue from the Models API. The brain reports
 /// them at startup and when Settings opens; the last list is kept in ~/.bol/models.json, and a built-in list covers
 /// a first run without one.
 struct ModelCatalog: Codable, Equatable {
@@ -10,7 +10,7 @@ struct ModelCatalog: Codable, Equatable {
 		let subtitle: String
 	}
 
-	/// A model as the brain reports it (Claude Code's row: "Opus 5.5 · Best for everyday, complex tasks").
+	/// A model as the brain reports it ("Opus 5.5 · Best for everyday, complex tasks", or no description).
 	struct Reported: Decodable, Equatable {
 		let id: String
 		let displayName: String
@@ -21,9 +21,11 @@ struct ModelCatalog: Codable, Equatable {
 	private(set) var entries: [Entry]
 
 	static let builtIn = ModelCatalog(entries: [
+		Entry(id: "claude-opus-5-6", title: "Claude Opus 5.6", subtitle: ""),
 		Entry(
 			id: "claude-opus-5-5", title: "Claude Opus 5.5", subtitle: "Recommended · Best for everyday, complex tasks"),
 		Entry(id: "claude-fable-5-2", title: "Claude Fable 5.2", subtitle: "Most capable for your hardest tasks"),
+		Entry(id: "claude-sonnet-5-6", title: "Claude Sonnet 5.6", subtitle: ""),
 		Entry(id: "claude-sonnet-5-5", title: "Claude Sonnet 5.5", subtitle: "Efficient for routine tasks"),
 		Entry(id: "claude-haiku-5-5", title: "Claude Haiku 5.5", subtitle: "Fastest for quick answers"),
 	])
@@ -41,7 +43,7 @@ struct ModelCatalog: Codable, Equatable {
 		self.entries = entries
 	}
 
-	/// Every listed model, plus the selected one when Claude Code no longer lists it.
+	/// Every listed model, plus the selected one when it is no longer listed.
 	func options(selected: ClaudeModel) -> [Entry] {
 		guard !entries.contains(where: { $0.id == selected.rawValue }) else { return entries }
 		return entries + [
