@@ -50,6 +50,8 @@ final class HUDModel: ObservableObject {
 	/// Fired when the bar appears or goes away (the controller captures Esc while it's up).
 	var onVisibilityChange: ((Bool) -> Void)?
 	@Published var isHovering = false
+	/// Part of the reply is selected (auto-hide waits).
+	@Published var hasTextSelection = false
 	@Published var isSilent = false
 	/// Dictation keeps listening after the key is let go (double-tapped).
 	@Published var isDictationLocked = false
@@ -584,91 +586,21 @@ private struct ReplyBody: View {
 	let maxHeight: CGFloat
 	var fontSize: CGFloat = 15.5
 	var opacity: Double = 0.95
-	@State private var contentHeight: CGFloat = 0
+	@State private var isScrolling = false
 
 	var body: some View {
-		let paragraphs = ReplyFormat.paragraphs(display: ReplyFormat.display(text: text))
-		let isScrolling = contentHeight > maxHeight + 0.5
-		// The hidden copy sizes the bar (hugging short replies); the scroll view shows the text.
-		CappedHeight(maxHeight: maxHeight) {
-			content(paragraphs: paragraphs)
-				.hidden()
-				.background(
-					GeometryReader { g in Color.clear.preference(key: ReplyHeightKey.self, value: g.size.height) })
-			if isScrolling {
-				ScrollView(.vertical, showsIndicators: true) {
-					content(paragraphs: paragraphs).padding(.bottom, 14)
+		SelectableReplyText(
+			text: ReplyText.attributed(text: text, style: .init(fontSize: fontSize, opacity: opacity)),
+			maxHeight: maxHeight, isScrolling: $isScrolling
+		)
+		.mask(
+			VStack(spacing: 0) {
+				Color.black
+				if isScrolling {
+					LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
 				}
-				.mask(
-					VStack(spacing: 0) {
-						Color.black
-						LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-					})
-			} else {
-				content(paragraphs: paragraphs)
-			}
-		}
-		.clipped()
-		.onPreferenceChange(ReplyHeightKey.self) { contentHeight = $0 }
+			})
 	}
-
-	private func content(paragraphs: [String]) -> some View {
-		VStack(alignment: .leading, spacing: 9) {
-			ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
-				VStack(alignment: .leading, spacing: 4) {
-					ForEach(Array(ReplyFormat.blocks(paragraph: paragraph).enumerated()), id: \.offset) { _, block in
-						switch block {
-						case .text(let text):
-							line(text: text)
-						case .item(let marker, let text, let level):
-							// Hanging indent: wrapped lines of an item line up after its bullet.
-							HStack(alignment: .firstTextBaseline, spacing: 6) {
-								Text(marker)
-									.font(.system(size: fontSize, weight: .semibold).monospacedDigit())
-									.foregroundStyle(.white.opacity(opacity * 0.55))
-									.frame(minWidth: 12, alignment: .leading)
-								line(text: text)
-							}
-							.padding(.leading, CGFloat(level) * 16)
-						}
-					}
-				}
-			}
-		}
-		.textSelection(.enabled)
-	}
-}
-
-extension ReplyBody {
-	fileprivate func line(text: String) -> some View {
-		Text(ReplyFormat.attributed(paragraph: text))
-			.font(.system(size: fontSize)).foregroundStyle(.white.opacity(opacity))
-			.lineSpacing(3)
-			.fixedSize(horizontal: false, vertical: true)
-	}
-}
-
-/// Sizes itself to its first subview (measured at the proposed width) up to `maxHeight`, and gives the
-/// second (a scroll view) exactly that size.
-private struct CappedHeight: Layout {
-	let maxHeight: CGFloat
-	func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-		guard let measure = subviews.first else { return .zero }
-		let size = measure.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-		return CGSize(width: size.width, height: min(size.height, maxHeight))
-	}
-	func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-		subviews.first?.place(
-			at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
-		subviews.dropFirst().first?.place(
-			at: bounds.origin, anchor: .topLeading,
-			proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
-	}
-}
-
-private struct ReplyHeightKey: PreferenceKey {
-	static var defaultValue: CGFloat = 0
-	static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// Files dropped on the bar, waiting to go out with the next request: every one of them, wrapping onto more
@@ -1092,7 +1024,9 @@ private struct ShimmerText: View {
 private struct DismissProgress: View {
 	@ObservedObject var model: HUDModel
 	var body: some View {
-		if let deadline = model.deadline, [.notice, .error, .replied].contains(model.phase), !model.isHovering {
+		if let deadline = model.deadline, [.notice, .error, .replied].contains(model.phase), !model.isHovering,
+			!model.hasTextSelection
+		{
 			TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
 				let remaining = max(0, min(1, deadline.timeIntervalSince(ctx.date) / max(0.1, model.deadlineTotal)))
 				GeometryReader { g in
@@ -1217,6 +1151,12 @@ final class HUD {
 		dropTarget.onDrop = { [weak self] urls in self?.model.onDrop(urls) }
 		panel.contentView = dropTarget
 		panel.onCancel = { [weak self] in self?.model.onCancel() }
+		panel.onSelectionChange = { [weak self] has in
+			guard let self, self.model.hasTextSelection != has else { return }
+			self.model.hasTextSelection = has
+		}
+		panel.onStrayKey = { [weak self] event in self?.strayKey(event: event) ?? false }
+		panel.onSelectionKeyDone = { [weak self] in self?.releaseSelectionKey() }
 		for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
 			NotificationCenter.default.addObserver(forName: name, object: panel, queue: nil) { [weak self] _ in
 				guard let self else { return }
@@ -1258,6 +1198,7 @@ final class HUD {
 
 	/// The request went out or was cancelled: no more typing, and the keyboard goes back to the app you were in.
 	func endInput() {
+		releaseSelectionKey()
 		guard model.isEditable || panel.acceptsKeys else { return }
 		model.isEditable = false
 		model.isFocusPending = false
@@ -1274,6 +1215,33 @@ final class HUD {
 		}
 		if NSApp.isActive, let app = previousApp, !app.isTerminated { app.activate() }
 		previousApp = nil
+	}
+
+	/// Typing while the reply text has focus goes to the text field; Esc still cancels.
+	private func strayKey(event: NSEvent) -> Bool {
+		guard model.isEditable, let input = model.inputView else {
+			if event.keyCode == 53 {
+				model.onCancel()
+				return true
+			}
+			if event.modifierFlags.contains(.command) { releaseSelectionKey() }
+			return false
+		}
+		panel.makeFirstResponder(input)
+		if event.modifierFlags.contains(.command) { return input.performKeyEquivalent(with: event) }
+		input.keyDown(with: event)
+		return true
+	}
+
+	/// Gives the keyboard back to the app in front after it was taken only for a selection in the reply.
+	private func releaseSelectionKey() {
+		guard panel.isKeyForSelection else { return }
+		panel.isKeyForSelection = false
+		guard panel.isKeyWindow, !panel.acceptsKeys else { return }
+		panel.makeFirstResponder(nil)
+		let wasVisible = panel.isVisible
+		panel.orderOut(nil)
+		if wasVisible { panel.orderFrontRegardless() }
 	}
 
 	/// What you've said and typed (the field), and speech still being recognized (under it).
@@ -1412,6 +1380,10 @@ final class HUD {
 	// MARK: Show / hide
 
 	private func set(phase: HUDPhase, status: String, text: String, context: String) {
+		if ![.speaking, .replied].contains(phase) || text != model.text {
+			releaseSelectionKey()
+			model.hasTextSelection = false
+		}
 		model.phase = phase
 		model.status = status
 		model.text = text
@@ -1469,13 +1441,14 @@ final class HUD {
 
 	private func dismiss() {
 		// Don't yank the bar away while the pointer is on it (e.g. reading or copying).
-		if model.isHovering, model.phase.isSelfDismissing {
+		if model.isHovering || model.hasTextSelection || panel.isDraggingSelection, model.phase.isSelfDismissing {
 			hide(after: 1.5)
 			return
 		}
 		model.isVisible = false
 		let w = DispatchWorkItem { [weak self] in
 			guard let self, !self.model.isVisible else { return }
+			self.releaseSelectionKey()
 			self.panel.orderOut(nil)
 			self.stopTracking()
 			self.model.isHovering = false
@@ -1597,7 +1570,7 @@ final class HUD {
 		let f = panel.frame
 		// SwiftUI global rect (top-left origin) → screen coordinates (bottom-left origin).
 		let r = NSRect(x: f.minX + barRect.minX, y: f.maxY - barRect.maxY, width: barRect.width, height: barRect.height)
-		let inside = r.insetBy(dx: -2, dy: -2).contains(p)
+		let inside = panel.isDraggingSelection || r.insetBy(dx: -2, dy: -2).contains(p)
 		if panel.ignoresMouseEvents == inside {
 			panel.ignoresMouseEvents = !inside
 			if isWatchingDrag {

@@ -186,16 +186,27 @@ enum HUDPreview {
 				HUDView(model: m)
 			}
 			.frame(width: 760, height: 520)
-			let r = ImageRenderer(content: view)
-			r.scale = 2
-			if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-				let png = rep.representation(using: .png, properties: [:])
-			{
-				try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
-			}
+			snapshot(view, size: CGSize(width: 760, height: 520), to: dir, name: name)
 		}
 		renderUpdates(to: dir)
 		print("rendered \(states.count) states to \(dir)")
+	}
+
+	/// Through a window: the reply text is an AppKit view, which ImageRenderer leaves out.
+	@MainActor private static func snapshot<V: View>(_ view: V, size: CGSize, to dir: String, name: String) {
+		let host = NSHostingView(rootView: view)
+		host.frame = CGRect(origin: .zero, size: size)
+		let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+		window.contentView = host
+		window.orderFrontRegardless()
+		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+		if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+			host.cacheDisplay(in: host.bounds, to: rep)
+			if let png = rep.representation(using: .png, properties: [:]) {
+				try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+			}
+		}
+		window.orderOut(nil)
 	}
 
 	/// The updates badge over the bar (none, two, with a failure), and the updates list.

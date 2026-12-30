@@ -62,6 +62,7 @@ struct MissionRow: View {
 			model.selectedId = task.id
 			model.onOpenThread(task.id)
 		}
+		.contextMenu { MissionCopyMenu(task: task) }
 	}
 
 	private var actions: some View {
@@ -143,6 +144,19 @@ struct MissionHistoryRow: View {
 			model.selectedId = task.id
 			model.onOpenThread(task.id)
 		}
+		.contextMenu { MissionCopyMenu(task: task) }
+	}
+}
+
+struct MissionCopyMenu: View {
+	let task: MissionTask
+
+	var body: some View {
+		if !task.step.isEmpty {
+			Button(task.state == .done ? "Copy Result" : "Copy Step") { Clipboard.copy(reply: task.step) }
+		}
+		if !task.question.isEmpty { Button("Copy Question") { Clipboard.copy(reply: task.question) } }
+		Button("Copy Task Name") { Clipboard.copy(text: task.name) }
 	}
 }
 
