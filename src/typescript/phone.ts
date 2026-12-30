@@ -113,7 +113,9 @@ export const PHONE_TOOLS = [
 	{
 		name: 'phone_timer',
 		v: 1,
-		description: "Start a countdown timer in the phone's clock app, or dismiss the running one.",
+		description:
+			"Start a countdown timer in the phone's clock app, or dismiss one. A ringing timer stops at once; one still counting " +
+			"can't be cancelled by apps, so dismiss opens the timer page for the user to tap its X.",
 		shape: {
 			action: z.enum(['set', 'dismiss']),
 			seconds: z.number().int().min(1).max(86_400).optional(),
