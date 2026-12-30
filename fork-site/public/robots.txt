@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bol.money-buckets.workers.dev/sitemap.xml

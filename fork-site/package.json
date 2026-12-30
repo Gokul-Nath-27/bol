@@ -1,0 +1,8 @@
+{
+	"name": "bol-fork-site",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"deploy": "./deploy.sh"
+	}
+}

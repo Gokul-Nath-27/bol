@@ -116,12 +116,12 @@ enum Constants {
 	/// The Terms of Service and Privacy Policy version users agree to in setup. Bump it (to the pages' new
 	/// effective date) when a change needs agreeing to again: setup then asks once more before Bol starts.
 	static let termsVersion = "2026-11-25"
-	static let termsURL = URL(string: "https://agentbol.com/terms")!
-	static let privacyURL = URL(string: "https://agentbol.com/privacy")!
+	static let termsURL = URL(string: "https://bol.money-buckets.workers.dev/terms")!
+	static let privacyURL = URL(string: "https://bol.money-buckets.workers.dev/privacy")!
 
 	// MARK: Updates
 
-	/// The latest release (website/public/latest.json, served by the agentbol Worker).
-	static let updateFeedURL = URL(string: "https://agentbol.com/latest.json")!
+	/// The latest release (fork-site/public/latest.json, served by the bol Worker on workers.dev).
+	static let updateFeedURL = URL(string: "https://bol.money-buckets.workers.dev/latest.json")!
 	static let updateCheckSeconds: TimeInterval = 6 * 60 * 60
 }
