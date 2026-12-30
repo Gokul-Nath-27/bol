@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Privacy Policy · Bol</title>
+		<meta
+			name="description"
+			content="Bol doesn't collect or use any data. What stays on your Mac, and what goes to the services you choose."
+		/>
+		<link rel="canonical" href="https://bol.money-buckets.workers.dev/privacy" />
+		<meta property="og:type" content="article" />
+		<meta property="og:site_name" content="Bol" />
+		<meta property="og:logo" content="https://bol.money-buckets.workers.dev/assets/icon.png?v=2" />
+		<meta property="og:title" content="Privacy Policy · Bol" />
+		<meta
+			property="og:description"
+			content="Bol doesn't collect or use any data. What stays on your Mac, and what goes to the services you choose."
+		/>
+		<meta property="og:url" content="https://bol.money-buckets.workers.dev/privacy" />
+		<meta property="og:image" content="https://bol.money-buckets.workers.dev/assets/og.png?v=fork1" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#fbfbfb" media="(prefers-color-scheme: light)" />
+		<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+		<link rel="icon" href="/assets/favicon-48.png" type="image/png" sizes="48x48" />
+		<link rel="icon" href="/favicon.ico" sizes="any" />
+		<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
+		<link rel="manifest" href="/site.webmanifest" />
+		<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="stylesheet" href="/styles.css?v=f2beab8a60" />
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to content</a>
+
+		<div class="page">
+			<header class="nav">
+				<a class="brand" href="/" aria-label="Bol home">
+					<img class="brand-mascot" src="/assets/bol.svg" alt="" width="24" height="26" />
+					<span>bol</span>
+				</a>
+				<nav class="nav-links" aria-label="Primary">
+					<a href="/#features">Features</a>
+					<a href="/#how">How it works</a>
+					<a href="/#shortcuts">Shortcuts</a>
+					<a href="/#faq">FAQ</a>
+				</nav>
+				<a
+					class="icon-button"
+					href="https://github.com/Gokul-Nath-27/bol"
+					aria-label="Bol on GitHub"
+					title="Bol on GitHub"
+				>
+					<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+						<path
+							fill="currentColor"
+							d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+						/>
+					</svg>
+				</a>
+				<a class="button button-small" href="/#download">Download</a>
+			</header>
+
+			<main id="main" class="legal">
+				<p class="eyebrow mono">Effective 25 November 2026</p>
+				<h1>Privacy Policy</h1>
+				<p class="lead">
+					Bol doesn't collect, sell or use any data about you. This page explains where your information goes
+					when you use the app and this website, because some of it goes to services you choose.
+				</p>
+
+				<h2>The app collects nothing</h2>
+				<ul>
+					<li>
+						Bol has no accounts, no analytics and no telemetry, and we run no servers that the app talks to.
+					</li>
+					<li>
+						Everything Bol keeps stays on your Mac in <code>~/.bol</code>: your conversations (threads),
+						tasks, memory, a week of dictations, logs and settings.
+					</li>
+					<li>
+						API keys you add for OpenAI or Noiz AI are stored only on your Mac, in
+						<code>~/.bol/config.json</code>. They're sent only to the provider they belong to. When you
+						agree to the Terms in setup, Bol records which version you agreed to and when, in the same file;
+						that isn't sent anywhere either.
+					</li>
+					<li>
+						The only request the app makes to this site is checking
+						<a href="https://bol.money-buckets.workers.dev/latest.json">/latest.json</a> for a new version. It
+						sends nothing about you beyond what any web request carries (your IP address and a standard
+						request), and we don't log or use it.
+					</li>
+				</ul>
+
+				<h2>Services you choose</h2>
+				<p>
+					Bol works by handing what you say to services you already use, with your own accounts and keys. What
+					they do with it is governed by their own policies, not this one.
+				</p>
+				<ul>
+					<li>
+						<strong>Anthropic (Claude).</strong> Your requests, and your voice when Claude transcribes it,
+						go to Anthropic through the Claude Code on your Mac and your own Claude account, just as they
+						would when you use Claude Code yourself. See
+						<a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic's privacy policy</a>.
+					</li>
+					<li>
+						<strong>OpenAI and Noiz AI.</strong> Only if you choose them: text Bol speaks, or audio it
+						transcribes, goes to that provider with your API key, under its own privacy policy.
+					</li>
+					<li>
+						<strong>Tools you connect.</strong> MCP servers, Claude in Chrome and the apps Bol controls on
+						your behalf receive whatever a request needs them to.
+					</li>
+				</ul>
+
+				<h2>This website</h2>
+				<p>
+					This site is hosted on Cloudflare Workers and has no analytics. Cloudflare processes requests
+					(including IP addresses) to serve and protect the site, under
+					<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>.
+					The site sets no cookies of its own and has no forms. Its fonts are served from this site itself.
+				</p>
+
+				<h2>Children</h2>
+				<p>
+					Bol is for adults: you must be 18 or older, or the age of majority where you live. It also requires
+					a Claude subscription, which has its own age requirements.
+				</p>
+
+				<h2>Changes</h2>
+				<p>
+					If this policy changes, the new version is posted here with a new effective date, and when a change
+					needs your agreement, Bol asks again in the app. Since the app collects nothing, a change would
+					mostly concern the website or a new optional service.
+				</p>
+
+				<h2>Contact</h2>
+				<p>
+					This fork of Bol is maintained by Gokul-Nath-27, based on the original by mehulmpt. Questions about privacy: <a href="https://github.com/Gokul-Nath-27/bol/issues">open an issue on GitHub</a>.
+				</p>
+			</main>
+
+			<footer class="footer mono">
+				<span>© 2026 Bol · <a href="https://github.com/mehulmpt/bol">Forked from mehulmpt/bol</a></span>
+				<nav aria-label="Footer">
+					<a href="/#features">Features</a>
+					<a href="/#faq">FAQ</a>
+					<a href="/privacy">Privacy</a>
+					<a href="/terms">Terms</a>
+					<a href="https://github.com/Gokul-Nath-27/bol">GitHub</a>
+				</nav>
+				<span class="muted">Not affiliated with Anthropic. Claude is a trademark of Anthropic.</span>
+			</footer>
+		</div>
+	</body>
+</html>

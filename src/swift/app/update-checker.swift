@@ -1,7 +1,7 @@
 import AppKit
 import UserNotifications
 
-/// A published release, as served by agentbol.com/latest.json (website/public/latest.json).
+/// A published release, as served by the fork site's /latest.json (fork-site/public/latest.json).
 struct Release: Decodable, Equatable {
 	let version: String
 	/// Monotonic build number (CFBundleVersion); the only thing compared.
@@ -144,7 +144,7 @@ final class UpdateChecker: NSObject, ObservableObject, UNUserNotificationCenterD
 			let (data, response) = try await session.data(for: request)
 			guard (response as? HTTPURLResponse)?.statusCode == 200 else {
 				status = previous
-				if isManual { announce("Couldn't check for updates", "agentbol.com didn't answer. Try again later.") }
+				if isManual { announce("Couldn't check for updates", "The update feed didn't answer. Try again later.") }
 				return
 			}
 			let release = try JSONDecoder().decode(Release.self, from: data)
@@ -176,7 +176,7 @@ final class UpdateChecker: NSObject, ObservableObject, UNUserNotificationCenterD
 	/// Downloads and checks the release so it can be installed; otherwise offers it as a download.
 	@MainActor private func prepare(release: Release) async {
 		guard installsUpdates else {
-			status = .manual("Download it from agentbol.com.")
+			status = .manual("Download it from GitHub Releases.")
 			await notify(release: release)
 			return
 		}
@@ -234,7 +234,7 @@ final class UpdateChecker: NSObject, ObservableObject, UNUserNotificationCenterD
 			Log.info(message: "update: install failed: \(error.localizedDescription)")
 			status = .manual("Couldn't replace the app: \(error.localizedDescription)")
 			onChange?()
-			announce("Couldn't install the update", "Download it from agentbol.com instead.")
+			announce("Couldn't install the update", "Download it from GitHub Releases instead.")
 		}
 	}
 

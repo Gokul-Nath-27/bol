@@ -1,15 +1,20 @@
 # Bol
 
 **Talk to your Mac. Claude does the work.** Press ⌘J, say what you need, and Claude Code does it on your
-Mac, then tells you when it's done. Runs on your Claude subscription. [agentbol.com](https://agentbol.com)
+Mac, then tells you when it's done. Runs on your Claude subscription. [bol.money-buckets.workers.dev](https://bol.money-buckets.workers.dev)
+
+This is Gokul-Nath-27's fork of [mehulmpt/bol](https://github.com/mehulmpt/bol), the original Bol, with multi-account
+Claude switching, a live model list, Mission Control, the result inbox, a floating Updates panel, and an Android
+companion in progress.
 
 ## Install
 
 1. Install [Claude Code](https://claude.com/claude-code) and sign in with Claude Pro or Max.
-2. [Download Bol](https://agentbol.com/download), drag it to Applications, open it. Setup takes two minutes.
+2. Get a build from [Releases](https://github.com/Gokul-Nath-27/bol/releases) or build it from source (below), drag it to Applications, open it.
+   Setup takes two minutes.
 3. Press **⌘J** anywhere and talk.
 
-macOS 13+, Apple silicon or Intel. Signed, notarized, and it updates itself when it's idle.
+macOS 13+, Apple silicon or Intel. The app checks this fork's feed (`https://bol.money-buckets.workers.dev/latest.json`) for updates.
 
 > [!WARNING]
 > Bol runs Claude Code with **permission checks off**: it acts on your Mac without asking first.
@@ -67,7 +72,8 @@ src/swift/        the menu-bar app (app, audio, speech-to-text, text-to-speech, 
 src/typescript/   the brain: Claude Agent SDK, compiled to one executable
 tests/swift/      Swift Testing suites
 tests/typescript/ bun test suites for the brain
-website/          agentbol.com and the update feed (latest.json), a Cloudflare Worker
+fork-site/        this fork's site and update feed (latest.json), the "bol" Cloudflare Worker on workers.dev
+website/          the original project's site (agentbol.com), kept as upstream ships it
 assets/           app icon, entitlements, DMG window design
 ```
 
@@ -80,8 +86,9 @@ export BOL_SIGN_IDENTITY="Developer ID Application: <Name> (<TEAM ID>)"
 ./release.sh 0.2.0 5 "What's new."
 ```
 
-Builds a universal app, signs and notarizes it and its DMG, uploads to R2 (`dl.agentbol.com`), and updates
-the feed and `/download`. The build number must go up each time. One-time setup is at the top of the script.
+`release.sh` is the original project's pipeline (it publishes to agentbol.com's R2 bucket and feed), so it doesn't
+apply to this fork as is. For this fork, publish builds on GitHub Releases and update `fork-site/public/latest.json`,
+then run `fork-site/deploy.sh`. The build number must go up each time. One-time setup is at the top of the script.
 
 ## Contributing
 
@@ -89,4 +96,4 @@ Pull requests welcome. Run `./test.sh` first; commits use [Conventional Commits]
 
 ## License
 
-[MIT](LICENSE). Claude is a trademark of Anthropic.
+[MIT](LICENSE), © 2026 Mehul Mohan; forked from [mehulmpt/bol](https://github.com/mehulmpt/bol). Claude is a trademark of Anthropic.
