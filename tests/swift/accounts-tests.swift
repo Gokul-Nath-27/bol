@@ -238,7 +238,7 @@ import Testing
 @Suite struct AccountsProtocolTests {
 	@Test func readsClaudeAuthStatus() {
 		let json = """
-			{"loggedIn": true, "authMethod": "claude.ai", "email": "gokul@example.com", "orgName": "Paperflite",
+			{"loggedIn": true, "authMethod": "claude.ai", "email": "gokul@example.com", "orgName": "Acme",
 			"subscriptionType": "team"}
 			"""
 		let status = ClaudeLogin.parse(json: json)
