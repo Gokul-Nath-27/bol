@@ -5,19 +5,16 @@ import { join } from 'node:path'
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
 import {
 	accountEnv,
-	chooseSmart,
-	failover,
 	isDefaultDir,
-	parseAccounts,
 	parseLimitText,
 	parseResetTime,
-	pickAccount,
 	projectSlug,
-	selectionOf,
+	report,
+	seedFromLegacy,
 	storeFor,
 	syncTranscript,
-	type AccountsState,
 } from '../../src/typescript/accounts'
+import { parseAccountSettings } from '../../src/typescript/account-settings'
 import { clearUsageCache, keychainService, parseWeekly, weeklyUsage } from '../../src/typescript/account-usage'
 import { makeThreadArchive } from '../../src/typescript/thread-archive'
 
@@ -87,54 +84,85 @@ describe('parseResetTime', () => {
 	})
 })
 
-const state: AccountsState = {
-	primary: 'work',
-	active: 'work',
-	accounts: [
-		{ name: 'work', configDir: '~/.claude' },
-		{ name: 'personal', configDir: '~/.claude-account2' },
-	],
-	limitedUntil: {},
-}
+const settings = parseAccountSettings({
+	value: {
+		strategy: 'soonestReset',
+		accounts: [
+			{ id: 'work', name: 'Work', configDir: '~/.claude' },
+			{ id: 'personal', name: 'Personal', configDir: '~/.claude-account2' },
+		],
+	},
+})
+const accounts = settings.accounts
 
 describe('accounts', () => {
-	test('the primary is used unless it is limited', () => {
-		expect(pickAccount({ state, now })?.name).toBe('work')
-		const limited = { ...state, limitedUntil: { work: '2026-12-03T15:30:00Z' } }
-		expect(pickAccount({ state: limited, now })?.name).toBe('personal')
-		// Back to the primary once its reset time has passed.
-		expect(pickAccount({ state: limited, now: new Date('2026-12-03T15:31:00Z') })?.name).toBe('work')
-	})
-
-	test('with every account limited, the one that resets first', () => {
-		const both = { ...state, limitedUntil: { work: '2026-12-05T00:00:00Z', personal: '2026-12-03T18:00:00Z' } }
-		expect(pickAccount({ state: both, now })?.name).toBe('personal')
-	})
-
-	test('failover marks the account and moves to a free one', () => {
-		const first = failover({ state, name: 'work', until: new Date('2026-12-03T15:30:00Z'), now })
-		expect(first.next?.name).toBe('personal')
-		expect(first.state.active).toBe('personal')
-		expect(first.state.limitedUntil.work).toBe('2026-12-03T15:30:00.000Z')
-		const second = failover({ state: first.state, name: 'personal', until: new Date('2026-12-03T18:00:00Z'), now })
-		expect(second.next).toBeNull()
-	})
-
 	test('the default folder runs without CLAUDE_CONFIG_DIR, another one with it', () => {
 		expect(isDefaultDir({ configDir: '~/.claude' })).toBe(true)
 		expect(isDefaultDir({ configDir: join(homedir(), '.claude/') })).toBe(true)
 		expect(isDefaultDir({ configDir: '~/.claude-account2' })).toBe(false)
 		const base = { CLAUDE_CONFIG_DIR: '/tmp/stale', PATH: '/bin' }
-		expect(accountEnv({ account: state.accounts[0]!, base }).CLAUDE_CONFIG_DIR).toBeUndefined()
-		expect(accountEnv({ account: state.accounts[1]!, base })).toEqual({
+		expect(accountEnv({ account: accounts[0]!, base }).CLAUDE_CONFIG_DIR).toBeUndefined()
+		expect(accountEnv({ account: accounts[1]!, base })).toEqual({
 			PATH: '/bin',
 			CLAUDE_CONFIG_DIR: join(homedir(), '.claude-account2'),
 		})
 	})
+
+	test("the old name-keyed file seeds the runtime state by the folders' new ids", () => {
+		const legacy = JSON.stringify({
+			primary: 'work',
+			active: 'personal',
+			accounts: [
+				{ name: 'work', configDir: '~/.claude' },
+				{ name: 'personal', configDir: '~/.claude-account2' },
+			],
+			limitedUntil: { work: '2026-12-03T15:30:00.000Z', gone: '2026-12-03T15:30:00.000Z' },
+		})
+		const renamed = parseAccountSettings({
+			value: {
+				accounts: [
+					{ id: 'a1', name: 'Office', configDir: '~/.claude/' },
+					{ id: 'a2', name: 'Home', configDir: '~/.claude-account2' },
+				],
+			},
+		})
+		expect(seedFromLegacy({ text: legacy, settings: renamed })).toEqual({
+			active: 'a2',
+			limitedUntil: { a1: '2026-12-03T15:30:00.000Z' },
+			needsLogin: [],
+		})
+	})
+
+	test("the report says each account's status by id", () => {
+		const state = { active: 'work', limitedUntil: { personal: '2026-12-03T15:30:00.000Z' }, needsLogin: [] }
+		const decision = {
+			pick: accounts[0]!,
+			reason: 'Work is first in your list',
+			isAllLimited: false,
+			resumesAt: null,
+		}
+		const r = report({ settings, state, decision, now })
+		expect(r.active).toBe('work')
+		expect(r.accounts).toEqual([
+			{ id: 'work', status: 'ok', limitedUntil: null },
+			{ id: 'personal', status: 'limited', limitedUntil: '2026-12-03T15:30:00.000Z' },
+		])
+		const off = report({
+			settings: { ...settings, accounts: [{ ...accounts[0]!, isEnabled: false }] },
+			state: { ...state, needsLogin: ['work'] },
+			decision,
+			now,
+		})
+		expect(off.accounts[0]!.status).toBe('disabled')
+	})
 })
 
 describe('syncTranscript', () => {
-	const entry = (uuid: string, text: string): SessionStoreEntry => ({ type: 'user', uuid, message: { content: text } })
+	const entry = (uuid: string, text: string): SessionStoreEntry => ({
+		type: 'user',
+		uuid,
+		message: { content: text },
+	})
 
 	test("copies the session and its subagents into the other account's project folder", async () => {
 		const configDir = await mkdtemp(join(tmpdir(), 'bol-account-'))
@@ -172,101 +200,14 @@ describe('syncTranscript', () => {
 
 	test('another account still mirrors to Bol, but resumes from its own folder', async () => {
 		const archive = makeThreadArchive()
-		const custom = storeFor({ store: archive, account: state.accounts[1]! })
+		const custom = storeFor({ store: archive, account: accounts[1]! })
 		expect(await custom.load({ projectKey: 'p', sessionId: 'whatever' })).toBeNull()
 		expect(custom.append).toBe(archive.append)
-		expect(storeFor({ store: archive, account: state.accounts[0]! })).toBe(archive)
+		expect(storeFor({ store: archive, account: accounts[0]! })).toBe(archive)
 	})
 })
 
-describe('smart account selection', () => {
-	const at = (iso: string) => new Date(iso)
-	// personal 57% resets Wed 8:30; work 2% resets Sun 5:30.
-	const usage = {
-		work: { percent: 2, resetsAt: at('2026-12-06T00:00:00Z') },
-		personal: { percent: 57, resetsAt: at('2026-12-02T03:00:00Z') },
-	}
-	const early = at('2026-12-01T00:00:00Z')
-
-	test('spends the account whose weekly limit resets first, even when it is not the primary', () => {
-		expect(pickAccount({ state, now: early, usage })?.name).toBe('personal')
-	})
-
-	test('goes the other way when the primary resets first', () => {
-		const flipped = { ...usage, work: { percent: 90, resetsAt: at('2026-12-01T12:00:00Z') } }
-		expect(pickAccount({ state, now: early, usage: flipped })?.name).toBe('work')
-	})
-
-	test('an exhausted account is skipped', () => {
-		const full = { ...usage, personal: { percent: 100, resetsAt: usage.personal.resetsAt } }
-		expect(pickAccount({ state, now: early, usage: full })?.name).toBe('work')
-	})
-
-	test('a limited account is skipped', () => {
-		const limited = { ...state, limitedUntil: { personal: '2026-12-01T05:00:00Z' } }
-		expect(pickAccount({ state: limited, now: early, usage })?.name).toBe('work')
-	})
-
-	test('equal resets prefer the primary, then the configured order', () => {
-		const same = { work: usage.personal, personal: usage.personal }
-		expect(pickAccount({ state, now: early, usage: same })?.name).toBe('work')
-		expect(pickAccount({ state: { ...state, primary: 'personal' }, now: early, usage: same })?.name).toBe('personal')
-		const three = { ...state, primary: 'gone', accounts: [...state.accounts, { name: 'x', configDir: '~/.claude-x' }] }
-		expect(chooseSmart({ state: three, usage: { ...same, x: usage.personal }, now: early }).pick?.name).toBe('work')
-	})
-
-	test('an account with no running weekly window goes last', () => {
-		const fresh = { ...usage, work: { percent: 0, resetsAt: null } }
-		expect(pickAccount({ state, now: early, usage: fresh })?.name).toBe('personal')
-	})
-
-	test('unknown usage for a free account falls back to primary-first', () => {
-		const missing = { work: usage.work, personal: null }
-		expect(chooseSmart({ state, usage: missing, now: early }).pick).toBeNull()
-		expect(pickAccount({ state, now: early, usage: missing })?.name).toBe('work')
-		const stale = { ...usage, personal: { percent: 10, resetsAt: at('2026-11-30T00:00:00Z') } }
-		expect(pickAccount({ state, now: early, usage: stale })?.name).toBe('work')
-	})
-
-	test('a limited account does not need usage data', () => {
-		const limited = { ...state, limitedUntil: { personal: '2026-12-01T05:00:00Z' } }
-		expect(pickAccount({ state: limited, now: early, usage: { work: usage.work, personal: null } })?.name).toBe('work')
-	})
-
-	test('every account exhausted falls back to the existing order', () => {
-		const full = {
-			work: { percent: 100, resetsAt: usage.work.resetsAt },
-			personal: { percent: 100, resetsAt: usage.personal.resetsAt },
-		}
-		expect(pickAccount({ state, now: early, usage: full })?.name).toBe('work')
-	})
-
-	test('Primary first ignores usage', () => {
-		expect(pickAccount({ state: { ...state, selection: 'primary' }, now: early, usage })?.name).toBe('work')
-	})
-
-	test('a running task stays on its account unless that account is limited', () => {
-		expect(pickAccount({ state, now: early, usage, stay: 'work' })?.name).toBe('work')
-		const limited = { ...state, limitedUntil: { work: '2026-12-01T05:00:00Z' } }
-		expect(pickAccount({ state: limited, now: early, usage, stay: 'work' })?.name).toBe('personal')
-	})
-
-	test('a file without the selection field means smart; a bad value too', () => {
-		expect(selectionOf({ state })).toBe('smart')
-		expect(selectionOf({ state: { ...state, selection: 'primary' } })).toBe('primary')
-	})
-
-	test('loads an older file without selection, and ignores a bad value', () => {
-		const old = '{"primary":"work","active":"work","accounts":[{"name":"work","configDir":"~/.claude"}]}'
-		const loaded = parseAccounts({ text: old })
-		expect(loaded.limitedUntil).toEqual({})
-		expect(selectionOf({ state: loaded })).toBe('smart')
-		expect(selectionOf({ state: parseAccounts({ text: old.replace('"active"', '"selection":"primary","active"') }) })).toBe(
-			'primary',
-		)
-		expect(selectionOf({ state: parseAccounts({ text: old.replace('"active"', '"selection":"???","active"') }) })).toBe('smart')
-	})
-
+describe('weekly usage', () => {
 	test('weekly usage is read from the new and the older response shapes', () => {
 		const modern = parseWeekly({
 			object: {
@@ -279,7 +220,9 @@ describe('smart account selection', () => {
 		})
 		expect(modern?.percent).toBe(57)
 		expect(modern?.resetsAt?.toISOString()).toBe('2026-12-02T03:00:00.000Z')
-		expect(parseWeekly({ object: { seven_day: { utilization: 20, resets_at: '2026-12-06T00:00:00Z' } } })?.percent).toBe(20)
+		expect(
+			parseWeekly({ object: { seven_day: { utilization: 20, resets_at: '2026-12-06T00:00:00Z' } } })?.percent,
+		).toBe(20)
 		expect(parseWeekly({ object: { five_hour: { utilization: 20 } } })).toBeNull()
 	})
 
@@ -293,23 +236,23 @@ describe('smart account selection', () => {
 		let calls = 0
 		const fetcher = async () => {
 			calls++
-			return calls === 1 ? null : usage.work
+			return calls === 1 ? null : { percent: 2, resetsAt: new Date('2026-12-06T00:00:00Z') }
 		}
-		const accounts = [state.accounts[0]!]
-		const t = early.getTime()
-		await weeklyUsage({ accounts, now: new Date(t), fetcher })
-		await weeklyUsage({ accounts, now: new Date(t + 30_000), fetcher })
+		const only = [accounts[0]!]
+		const t = new Date('2026-12-01T00:00:00Z').getTime()
+		await weeklyUsage({ accounts: only, now: new Date(t), fetcher })
+		await weeklyUsage({ accounts: only, now: new Date(t + 30_000), fetcher })
 		expect(calls).toBe(1)
-		await weeklyUsage({ accounts, now: new Date(t + 61_000), fetcher })
+		await weeklyUsage({ accounts: only, now: new Date(t + 61_000), fetcher })
 		expect(calls).toBe(2)
-		await weeklyUsage({ accounts, now: new Date(t + 120_000), fetcher })
+		await weeklyUsage({ accounts: only, now: new Date(t + 120_000), fetcher })
 		expect(calls).toBe(2)
-		await weeklyUsage({ accounts, now: new Date(t + 61_000 + 181_000), fetcher })
+		await weeklyUsage({ accounts: only, now: new Date(t + 61_000 + 181_000), fetcher })
 		expect(calls).toBe(3)
 		clearUsageCache()
 		const failing = await weeklyUsage({
 			accounts,
-			now: early,
+			now: new Date(t),
 			fetcher: async () => {
 				throw new Error('offline')
 			},

@@ -7,6 +7,8 @@ import { BOL_PROMPT, CLAUDE_BINARY, DEFAULT_PROMPT_FILE, MEMORY_DIR, THREADS_DIR
 import { resolveControl } from './control'
 import { watchCustomServers } from './mcp-config'
 import { Command, emit, log } from './protocol'
+import { loadAccountSettings, setAccountSettings } from './account-settings'
+import { refreshAccounts } from './accounts'
 import {
 	closeSession,
 	continueSession,
@@ -74,6 +76,13 @@ rl.on('line', async (line) => {
 		case 'setModel':
 			await setModel({ model: cmd.model })
 			break
+		case 'accountsChanged':
+			if (setAccountSettings({ value: cmd.settings }))
+				await refreshAccounts({ checksSignIn: false }).catch((e) => log({ msg: `accounts: ${e}` }))
+			break
+		case 'accounts':
+			await refreshAccounts().catch((e) => log({ msg: `accounts: ${e}` }))
+			break
 		case 'controlResult':
 			resolveControl({ id: cmd.id, text: cmd.text, isError: cmd.isError, images: cmd.images })
 			break
@@ -88,6 +97,7 @@ rl.on('close', () => {
 })
 
 log({ msg: `claude code: ${CLAUDE_BINARY}` })
+await loadAccountSettings()
 await loadTasks()
 ensureSession()
 watchCustomServers({ onChange: () => void reloadCustomServers() })

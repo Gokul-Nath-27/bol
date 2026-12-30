@@ -4,7 +4,7 @@
 
 import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import { accessToken } from './account-usage'
-import type { Account } from './accounts'
+import type { Account } from './account-settings'
 
 export type ListedModel = { id: string; displayName: string; description: string; isRecommended: boolean }
 export type ApiModel = { id: string; display_name?: string; created_at?: string }

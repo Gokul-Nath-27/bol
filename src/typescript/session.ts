@@ -44,14 +44,16 @@ import {
 	currentAccount,
 	isDefaultDir,
 	isSignedIn,
-	loadAccounts,
 	markLimited,
+	markNeedsLogin,
 	parseLimitText,
 	storeFor,
 	syncTranscript,
 	type Account,
+	type Failover,
 	type LimitHit,
 } from './accounts'
+import { accountSettings } from './account-settings'
 
 import { loadCustomServers, type CustomServers } from './mcp-config'
 import { catalogueModels, fetchApiModels, listedModels, type ApiModel } from './models'
@@ -465,8 +467,16 @@ class Conversation {
 						if (isAuthFailed) {
 							log({ msg: `auth failed again${this.job == null ? '' : ` (job ${this.job})`}: ${text}` })
 							this.hasRetriedAuth = false
+							const failed = this.account
+							const moved = failed == null || this.isClosed ? null : await this.carryOn(await markNeedsLogin({ id: failed.id }).catch(() => null))
+							if (moved != null && failed != null) {
+								this.switchNote = `Your ${failed.name} account needs signing in again, so I switched to ${moved.name}.`
+								if (this.sessionId != null) await this.restartResumed({ sessionId: this.sessionId })
+								else await this.restartFresh()
+								return
+							}
 							this.finished({
-								text: "I'm signed out of Claude. Run claude, then /login, in a terminal and ask me again.",
+								text: "I'm signed out of Claude. Sign in again from Bol's Settings, Accounts, then ask me again.",
 								isError: true,
 							})
 							break
@@ -480,7 +490,8 @@ class Conversation {
 							(!isSuccess || m.is_error ? parseLimitText({ text, now: new Date() }) : null)
 						this.limitHit = null
 						if (limit != null && !this.isClosed) {
-							const next = await this.nextAccount({ limit })
+							const { next, allLimited } = await this.nextAccount({ limit })
+							if (allLimited != null) text = allLimited
 							if (next != null) {
 								this.switchNote = `Switched to your ${next.name} account.`
 								log({
@@ -618,14 +629,23 @@ class Conversation {
 	 * This account hit a limit: marks it, and returns the signed-in account to carry on with (null when every
 	 * other one is limited or signed out).
 	 */
-	private async nextAccount({ limit }: { limit: LimitHit }): Promise<Account | null> {
-		if (this.account == null) return null
+	private async nextAccount({ limit }: { limit: LimitHit }): Promise<{ next: Account | null; allLimited: string | null }> {
+		if (this.account == null) return { next: null, allLimited: null }
 		this.rejectedLimit = null
-		let next = await markLimited({ name: this.account.name, hit: limit }).catch(() => null)
+		const failover = await markLimited({ id: this.account.id, hit: limit }).catch(() => null)
+		const next = await this.carryOn(failover)
+		const decision = failover?.decision
+		const allLimited = next == null && decision?.isAllLimited ? `${decision.reason}.` : null
+		return { next, allLimited }
+	}
+
+	/** The failover's pick if it's signed in; signed-out ones are marked and skipped. */
+	private async carryOn(failover: Failover | null): Promise<Account | null> {
+		let next = failover?.next ?? null
 		for (let tries = 0; next != null && tries < 5; tries++) {
 			if (await isSignedIn({ account: next })) return next
 			log({ msg: `claude account ${next.name} isn't signed in (${next.configDir}); skipping it` })
-			next = await markLimited({ name: next.name, hit: { kind: 'sign-in', resetsAt: null } }).catch(() => null)
+			next = (await markNeedsLogin({ id: next.id }).catch(() => null))?.next ?? null
 		}
 		return null
 	}
@@ -636,8 +656,8 @@ class Conversation {
 	 */
 	async useCurrentAccount() {
 		if (this.account == null || this.isClosed || this.request != null || this.unanswered > 0) return
-		const pick = await currentAccount({ stay: this.job != null ? this.account.name : undefined })
-		if (pick == null || pick.name === this.account.name || this.isClosed || this.request != null) return
+		const pick = await currentAccount({ stay: this.job != null ? this.account.id : undefined })
+		if (pick == null || pick.id === this.account.id || this.isClosed || this.request != null) return
 		log({
 			msg: `moving ${this.job == null ? 'the thread' : `job ${this.job}`} from the ${this.account.name} account to ${pick.name}`,
 		})
@@ -1182,10 +1202,8 @@ export async function setModel({ model }: { model: string }) {
 
 /** The Models API's list for the active account, else the first other account that answers. */
 async function liveCatalogue({ active }: { active: Account | null }): Promise<ApiModel[] | null> {
-	const others = await loadAccounts()
-		.then((s) => s.accounts)
-		.catch(() => [] as Account[])
-	const candidates = [active ?? { name: 'default', configDir: '~/.claude' }, ...others]
+	const others = accountSettings().accounts
+	const candidates = active == null ? others : [active, ...others]
 	const tried = new Set<string>()
 	for (const account of candidates) {
 		if (tried.has(account.configDir)) continue

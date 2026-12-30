@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { expandHome, type Account, type UsageByAccount, type WeeklyUsage } from './accounts'
+import type { Account } from './account-settings'
+import type { UsageById, WeeklyUsage } from './account-policy'
+import { expandHome } from './accounts'
 import { log } from './protocol'
 
 const ENDPOINT = 'https://api.anthropic.com/api/oauth/usage'
@@ -32,7 +34,7 @@ export function keychainService({ configDir }: { configDir: string }): string {
 	return `${KEYCHAIN_SERVICE}-${createHash('sha256').update(path).digest('hex').slice(0, 8)}`
 }
 
-export async function accessToken({ account }: { account: Account }): Promise<string | null> {
+export async function accessToken({ account }: { account: Pick<Account, 'configDir'> }): Promise<string | null> {
 	const dir = expandHome({ path: account.configDir })
 	let json: string | null = null
 	try {
@@ -74,20 +76,20 @@ export async function weeklyUsage({
 	accounts: Account[]
 	now: Date
 	fetcher?: (args: { account: Account }) => Promise<WeeklyUsage | null>
-}): Promise<UsageByAccount> {
+}): Promise<UsageById> {
 	const entries = await Promise.all(
 		accounts.map(async (account) => {
-			const hit = cache.get(account.name)
+			const hit = cache.get(account.id)
 			const ttl = hit?.usage == null ? USAGE_FAILURE_TTL_MS : USAGE_TTL_MS
-			if (hit != null && now.getTime() - hit.at < ttl) return [account.name, hit.usage] as const
+			if (hit != null && now.getTime() - hit.at < ttl) return [account.id, hit.usage] as const
 			let usage: WeeklyUsage | null = null
 			try {
 				usage = await fetcher({ account })
 			} catch (e) {
 				log({ msg: `claude account ${account.name}: weekly usage unavailable: ${e}` })
 			}
-			cache.set(account.name, { at: now.getTime(), usage })
-			return [account.name, usage] as const
+			cache.set(account.id, { at: now.getTime(), usage })
+			return [account.id, usage] as const
 		}),
 	)
 	return Object.fromEntries(entries)
