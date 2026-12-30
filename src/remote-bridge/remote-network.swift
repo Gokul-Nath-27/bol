@@ -55,7 +55,7 @@ final class HTTPServer {
 	private let log: (String) -> Void
 	private let queue = DispatchQueue(label: "bol.remote.server")
 	private var listeners: [String: NWListener] = [:]
-	private var connections = Set<ObjectIdentifier>()
+	private var connections: [ObjectIdentifier: ConnectionHandler] = [:]
 	private let maxConnections = 32
 
 	init(router: RemoteRouter, hub: EventHub, log: @escaping (String) -> Void) {
@@ -103,6 +103,7 @@ final class HTTPServer {
 		queue.sync {
 			for listener in listeners.values { listener.cancel() }
 			listeners = [:]
+			for connection in Array(connections.values) { connection.close() }
 		}
 	}
 
@@ -120,9 +121,9 @@ final class HTTPServer {
 		}
 		let handler = ConnectionHandler(connection: connection, queue: queue, router: router, hub: hub) {
 			[weak self] id in
-			self?.connections.remove(id)
+			self?.connections[id] = nil
 		}
-		connections.insert(ObjectIdentifier(handler))
+		connections[ObjectIdentifier(handler)] = handler
 		handler.start()
 	}
 }
@@ -213,14 +214,14 @@ private final class ConnectionHandler {
 		guard !isClosed else { return }
 		switch outcome {
 		case .response(let response): finish(response, keepAlive: keepAlive)
-		case .events(let last): stream(after: last)
+		case .events(let last, let device): stream(after: last, device: device)
 		case .stream(let streamed): pump(streamed)
 		}
 	}
 
 	private func pump(_ streamed: StreamedResponse) {
 		write(HTTPResponse.rawStreamHead(headers: streamed.headers))
-		write(streamed.first)
+		if !streamed.first.isEmpty { write(streamed.first) }
 		watchForDisconnect()
 		pumpTask = Task { [weak self] in
 			do {
@@ -262,15 +263,16 @@ private final class ConnectionHandler {
 			})
 	}
 
-	private func stream(after last: Int?) {
+	private func stream(after last: Int?, device: String?) {
 		connection.send(content: HTTPResponse.streamHead(), completion: .contentProcessed { _ in })
 		subscription = hub.subscribe(
-			after: last,
+			after: last, device: device,
 			replay: { events in
 				self.write(Data(": connected\n\n".utf8))
 				for event in events { self.write(event.frame()) }
 			},
-			live: { [weak self] event in self?.queue.async { self?.write(event.frame()) } })
+			live: { [weak self] event in self?.queue.async { self?.write(event.frame()) } },
+			direct: { [weak self] frame in self?.queue.async { self?.write(frame) } })
 		let timer = DispatchSource.makeTimerSource(queue: queue)
 		timer.schedule(deadline: .now() + 15, repeating: 15)
 		timer.setEventHandler { [weak self] in self?.write(Data(": ping\n\n".utf8)) }
@@ -295,7 +297,7 @@ private final class ConnectionHandler {
 			})
 	}
 
-	private func close() {
+	func close() {
 		guard !isClosed else { return }
 		isClosed = true
 		if let subscription { hub.unsubscribe(subscription) }

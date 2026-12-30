@@ -15,6 +15,7 @@ public final class RemoteBridge {
 	private let vault: TokenVault
 	private let hub = EventHub()
 	private let prompts = PromptTracker()
+	public let phone: PhoneBroker
 	private let server: HTTPServer
 	private let log: (String) -> Void
 	private var port: UInt16 = 0
@@ -24,13 +25,14 @@ public final class RemoteBridge {
 
 	public init(
 		backend: RemoteBackend, vault: TokenVault, uploadsDirectory: URL, voice: RemoteVoice? = nil,
-		log: @escaping (String) -> Void
+		phoneTiming: PhoneTiming = PhoneTiming(), log: @escaping (String) -> Void
 	) {
 		self.vault = vault
 		self.log = log
+		phone = PhoneBroker(hub: hub, timing: phoneTiming, log: log)
 		let router = RemoteRouter(
 			vault: vault, limiter: RateLimiter(), backend: backend, prompts: prompts,
-			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub, voice: voice)
+			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub, phone: phone, voice: voice)
 		server = HTTPServer(router: router, hub: hub, log: log)
 	}
 
@@ -50,6 +52,7 @@ public final class RemoteBridge {
 		refresher?.invalidate()
 		refresher = nil
 		server.stop()
+		phone.reset()
 		isRunning = false
 		problem = nil
 	}

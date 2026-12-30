@@ -8,7 +8,7 @@ struct StreamedResponse {
 
 enum RouteOutcome {
 	case response(HTTPResponse)
-	case events(lastEventId: Int?)
+	case events(lastEventId: Int?, device: String?)
 	case stream(StreamedResponse)
 }
 
@@ -20,13 +20,15 @@ final class RemoteRouter {
 	private let attachments: AttachmentStore
 	private let hub: EventHub
 	private let voice: RemoteVoice?
+	private let phone: PhoneBroker
 	private let transcriptions = TranscriptionSessions()
 
 	init(
 		vault: TokenVault, limiter: RateLimiter, backend: RemoteBackend, prompts: PromptTracker,
-		attachments: AttachmentStore, hub: EventHub, voice: RemoteVoice? = nil
+		attachments: AttachmentStore, hub: EventHub, phone: PhoneBroker, voice: RemoteVoice? = nil
 	) {
 		self.voice = voice
+		self.phone = phone
 		self.vault = vault
 		self.limiter = limiter
 		self.backend = backend
@@ -96,11 +98,16 @@ final class RemoteRouter {
 		case ("GET", "events", 1, _):
 			let last =
 				request.header("Last-Event-ID").flatMap { Int($0) } ?? request.query["lastEventId"].flatMap { Int($0) }
-			return .events(lastEventId: last)
+			let device = request.header(PhoneAPI.deviceHeader) ?? request.query["deviceId"]
+			return .events(lastEventId: last, device: device.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) })
 		case (_, "voice", _, _):
 			return await routeVoice(request, parts: Array(parts.dropFirst()))
+		case (_, "phone", _, _):
+			return routePhone(request, parts: Array(parts.dropFirst()))
 		default:
-			let known = ["status", "prompts", "interrupt", "attachments", "tasks", "inbox", "events", "health"]
+			let known = [
+				"status", "prompts", "interrupt", "attachments", "tasks", "inbox", "events", "health", "phone",
+			]
 			if let first = parts.first, known.contains(first) {
 				return .response(.error(405, code: "method_not_allowed", message: "Wrong method for this path."))
 			}
@@ -194,6 +201,33 @@ final class RemoteRouter {
 			}
 		default:
 			return .response(.error(404, code: "not_found", message: "Unknown voice path."))
+		}
+	}
+
+	private func routePhone(_ request: HTTPRequest, parts: [String]) -> RouteOutcome {
+		let id = parts.count > 1 ? parts[1] : ""
+		switch (request.method, parts.first ?? "", parts.count) {
+		case ("POST", "hello", 1):
+			guard let hello = decode(PhoneHelloDTO.self, from: request), !hello.deviceId.isEmpty,
+				hello.deviceId.count <= 64, hello.tools.count <= 100
+			else { return badRequest() }
+			phone.hello(hello)
+			return .response(.json(OkDTO(ok: true, api: RemoteAPI.version)))
+		case ("POST", "results", 2):
+			guard let result = decode(PhoneResultDTO.self, from: request) else { return badRequest() }
+			return phone.report(id: id, result: result) ? .response(.json(OkDTO())) : notFound()
+		case ("GET", "files", 2):
+			guard let link = phone.files.take(id: id), let stream = try? PhoneFileLinks.chunks(of: link.url) else {
+				return notFound()
+			}
+			let headers = [
+				"Content-Type": link.offer.mime, "Content-Length": String(link.offer.bytes),
+				"X-Filename": link.offer.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file",
+				"X-Sha256": link.offer.sha256,
+			]
+			return .stream(StreamedResponse(headers: headers, first: Data(), rest: ByteStream(stream)))
+		default:
+			return .response(.error(404, code: "not_found", message: "Unknown phone path."))
 		}
 	}
 

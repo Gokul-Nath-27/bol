@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RemoteAPI {
-	public static let version = 2
+	public static let version = 3
 	public static let prefix = "/v1"
 	public static let defaultPort: Int = 8765
 	public static let maxUploadBytes = 25 * 1024 * 1024
@@ -245,6 +245,80 @@ public struct PromptResultDTO: Codable, Equatable {
 	public var delegated: Bool
 }
 
+public enum PhoneAPI {
+	public static let version = 1
+	public static let deviceHeader = "X-Bol-Device"
+	public static let maxFileBytes = 200 * 1024 * 1024
+}
+
+public struct PhoneToolDTO: Codable, Equatable, Sendable {
+	public var name: String
+	public var v: Int
+
+	public init(name: String, v: Int) {
+		self.name = name
+		self.v = v
+	}
+}
+
+public struct PhoneHelloDTO: Codable, Equatable {
+	public var deviceId: String
+	public var appVersion: String
+	public var phoneApi: Int
+	public var tools: [PhoneToolDTO]
+	public var locked: Bool
+	public var overlay: Bool
+	public var a11y: Bool?
+	public var notif: Bool?
+
+	public init(
+		deviceId: String, appVersion: String, phoneApi: Int = PhoneAPI.version, tools: [PhoneToolDTO],
+		locked: Bool = false, overlay: Bool = true, a11y: Bool? = nil, notif: Bool? = nil
+	) {
+		self.deviceId = deviceId
+		self.appVersion = appVersion
+		self.phoneApi = phoneApi
+		self.tools = tools
+		self.locked = locked
+		self.overlay = overlay
+		self.a11y = a11y
+		self.notif = notif
+	}
+}
+
+public struct PhoneCommandDTO: Codable, Equatable {
+	public var id: String
+	public var tool: String
+	public var v: Int
+	public var args: JSONValue
+	public var deadline: Int64
+}
+
+public enum PhoneResultState: String, Codable, Equatable {
+	case accepted, done, failed, denied
+	case needsConfirm = "needs_confirm"
+}
+
+public struct PhoneResultDTO: Codable, Equatable {
+	public var state: PhoneResultState
+	public var result: JSONValue?
+	public var error: String?
+
+	public init(state: PhoneResultState, result: JSONValue? = nil, error: String? = nil) {
+		self.state = state
+		self.result = result
+		self.error = error
+	}
+}
+
+public struct PhoneFileOfferDTO: Codable, Equatable {
+	public var fileId: String
+	public var name: String
+	public var mime: String
+	public var bytes: Int
+	public var sha256: String
+}
+
 public enum RemoteEvent: Equatable {
 	case status(StatusEventDTO)
 	case promptActivity(PromptActivityDTO)
@@ -252,6 +326,7 @@ public enum RemoteEvent: Equatable {
 	case promptResult(PromptResultDTO)
 	case task(TaskDTO)
 	case inbox(InboxItemDTO)
+	case phoneCommand(PhoneCommandDTO)
 
 	public var name: String {
 		switch self {
@@ -261,6 +336,7 @@ public enum RemoteEvent: Equatable {
 		case .promptResult: return "prompt.result"
 		case .task: return "task"
 		case .inbox: return "inbox"
+		case .phoneCommand: return "phone.command"
 		}
 	}
 
@@ -273,6 +349,7 @@ public enum RemoteEvent: Equatable {
 		case .promptResult(let dto): return (try? encoder.encode(dto)) ?? Data("{}".utf8)
 		case .task(let dto): return (try? encoder.encode(dto)) ?? Data("{}".utf8)
 		case .inbox(let dto): return (try? encoder.encode(dto)) ?? Data("{}".utf8)
+		case .phoneCommand(let dto): return (try? encoder.encode(dto)) ?? Data("{}".utf8)
 		}
 	}
 }

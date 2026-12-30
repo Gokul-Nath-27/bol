@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { BOL_PROMPT, CLAUDE_BINARY, DEFAULT_PROMPT_FILE, MEMORY_DIR, THREADS_DIR, WORKSPACE_DIR } from './constants'
 import { resolveControl } from './control'
+import { resolvePhone, setPhoneStatus } from './phone'
 import { watchCustomServers } from './mcp-config'
 import { Command, emit, log } from './protocol'
 import { loadAccountSettings, setAccountSettings } from './account-settings'
@@ -17,6 +18,7 @@ import {
 	interruptSession,
 	loadTasks,
 	messageTask,
+	refreshPhoneServers,
 	reloadCustomServers,
 	requestMcpStatus,
 	requestModels,
@@ -85,6 +87,14 @@ rl.on('line', async (line) => {
 			break
 		case 'controlResult':
 			resolveControl({ id: cmd.id, text: cmd.text, isError: cmd.isError, images: cmd.images })
+			break
+		case 'phoneResult':
+			resolvePhone({ id: cmd.id, text: cmd.text, isError: cmd.isError })
+			break
+		case 'phoneStatus':
+			log({ msg: `phone: ${cmd.connected ? `linked, ${cmd.tools.length} tools` : 'offline'}` })
+			if (setPhoneStatus({ next: { connected: cmd.connected, tools: cmd.tools, locked: cmd.locked } }))
+				await refreshPhoneServers()
 			break
 		default:
 			exhaustiveGuard(cmd)
