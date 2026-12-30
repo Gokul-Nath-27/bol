@@ -56,6 +56,8 @@ final class SettingsModel: ObservableObject {
 	@Published var savedAt: Date?
 	/// The skills Bol can use, as the brain last reported them.
 	@Published var skills: [BrainBridge.Skill] = []
+	/// The models Claude Code last listed (cached on disk, built-in until it first answers).
+	@Published private(set) var modelCatalog = ModelCatalog.load()
 	/// MCP servers whose sign-in page is open, waiting for the user.
 	@Published var signingIn: Set<String> = []
 	/// Recent dictations (the controller's), for Settings → Dictation.
@@ -101,6 +103,7 @@ final class SettingsModel: ObservableObject {
 	var onRestartBrain: (() -> Void)?
 	var onRunSetup: (() -> Void)?
 	var onRequestMCPStatus: (() -> Void)?
+	var onRequestModels: (() -> Void)?
 	var onSignIn: ((String) -> Void)?
 
 	private var keyChecks: [APIKeyID: Task<Void, Never>] = [:]
@@ -115,6 +118,19 @@ final class SettingsModel: ObservableObject {
 		self.isPersisting = isPersisting
 		self.config = config
 		for id in APIKeyID.allCases { checkKey(id: id) }
+	}
+
+	// MARK: Models
+
+	/// The model choices, keeping the current one even when Claude Code no longer lists it.
+	var modelOptions: [ModelCatalog.Entry] { modelCatalog.options(selected: config.claudeModel) }
+
+	func refreshModels() { onRequestModels?() }
+
+	func update(models: [ModelCatalog.Reported]) {
+		guard let catalog = ModelCatalog(reported: models), catalog != modelCatalog else { return }
+		modelCatalog = catalog
+		if isPersisting { catalog.save() }
 	}
 
 	// MARK: MCP servers

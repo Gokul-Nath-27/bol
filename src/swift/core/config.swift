@@ -57,34 +57,23 @@ struct AcceptedTerms: Codable, Equatable {
 	}
 }
 
-/// The models Bol offers. A stored choice that isn't one of them (older builds offered "Claude Code's default")
-/// becomes Opus. Switching applies from the next turn, for the thread and its tasks, without a restart.
-enum ClaudeModel: String, Codable, CaseIterable {
-	case opus = "claude-opus-5-5"
-	case sonnet = "claude-sonnet-5-5"
-	case haiku = "claude-haiku-5-5"
-	case fable = "claude-fable-5-2"
+/// A Claude model id as Claude Code names it ("claude-opus-5-5"). The ones offered come from `ModelCatalog`; any
+/// stored id is kept, even one Claude Code no longer lists. Switching applies from the next turn, no restart.
+struct ClaudeModel: RawRepresentable, Codable, Hashable {
+	let rawValue: String
+
+	init(rawValue: String) { self.rawValue = rawValue }
+
+	static let opus = ClaudeModel(rawValue: "claude-opus-5-5")
 
 	init(from decoder: Decoder) throws {
-		self = ClaudeModel(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .opus
+		let id = try decoder.singleValueContainer().decode(String.self).trimmingCharacters(in: .whitespaces)
+		self = id.isEmpty || id == "default" ? .opus : ClaudeModel(rawValue: id)
 	}
 
-	var title: String {
-		switch self {
-		case .opus: return "Claude Opus 5.5"
-		case .sonnet: return "Claude Sonnet 5.5"
-		case .haiku: return "Claude Haiku 5.5"
-		case .fable: return "Claude Fable 5.2"
-		}
-	}
-
-	var subtitle: String {
-		switch self {
-		case .opus: return "Recommended: frontier capability at voice speed"
-		case .sonnet: return "Fast and capable, lighter on usage limits"
-		case .haiku: return "Fastest replies, for simple requests"
-		case .fable: return "Most capable, slower replies"
-		}
+	func encode(to encoder: Encoder) throws {
+		var container = encoder.singleValueContainer()
+		try container.encode(rawValue)
 	}
 }
 

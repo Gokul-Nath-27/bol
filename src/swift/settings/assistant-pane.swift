@@ -53,10 +53,12 @@ struct AssistantPane: View {
 			SettingsGroup(title: "Claude") {
 				SettingsRow("Model", icon: "sparkle") {
 					Select(
-						options: Self.claudeModels,
+						options: model.modelOptions.map {
+							SelectOption(id: $0.id, title: $0.title, subtitle: $0.subtitle)
+						},
 						selection: Binding(
 							get: { model.config.claudeModel.rawValue },
-							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) ?? .opus }))
+							set: { model.config.claudeModel = ClaudeModel(rawValue: $0) }))
 				}
 				SettingsRow(
 					"Effort", icon: "gauge.with.dots.needle.50percent", help: "How hard Claude thinks before answering"
@@ -133,13 +135,13 @@ struct AssistantPane: View {
 				}
 			}
 		}
-		.onAppear { model.refreshPermissions() }
+		.onAppear {
+			model.refreshPermissions()
+			model.refreshModels()
+		}
 		.onReceive(tick) { _ in model.refreshPermissions() }
 	}
 
-	static let claudeModels = ClaudeModel.allCases.map {
-		SelectOption(id: $0.rawValue, title: $0.title, subtitle: $0.subtitle)
-	}
 	static let efforts = ClaudeEffort.allCases.map {
 		SelectOption(id: $0.rawValue, title: $0.title, subtitle: $0.subtitle)
 	}

@@ -53,6 +53,7 @@ import {
 } from './accounts'
 
 import { loadCustomServers, type CustomServers } from './mcp-config'
+import { listedModels } from './models'
 import { emit, log } from './protocol'
 import { makeBolTools } from './screen'
 import { exhaustiveGuard } from './utils'
@@ -287,7 +288,10 @@ class Conversation {
 		})
 		this.query = q
 		// Control requests are answered before the first turn, so Settings lists skills right away.
-		if (this.job == null) void this.reportSkills()
+		if (this.job == null) {
+			void this.reportSkills()
+			void this.reportModels()
+		}
 
 		try {
 			for await (const m of q) {
@@ -713,6 +717,12 @@ class Conversation {
 				.filter((c) => c.builtin !== true)
 				.map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint })),
 		})
+	}
+
+	async reportModels() {
+		const models = await this.query?.supportedModels().catch(() => null)
+		if (models == null || models.length === 0) return
+		emit({ type: 'models', models: listedModels({ models }) })
 	}
 
 	/** Starts an MCP server's sign-in from this session (the tokens are Claude Code's, shared by every session). */
@@ -1163,6 +1173,12 @@ export async function setModel({ model }: { model: string }) {
 	const live = liveConversations()
 	await Promise.all(live.map((c) => c.applyModel({ model })))
 	log({ msg: `model: ${model} (${live.length} live session(s) switched)` })
+}
+
+/** Settings opened: list the models the active account can use. */
+export async function requestModels() {
+	ensureSession()
+	await foreground?.reportModels()
 }
 
 /** Settings asked how the MCP servers are doing. */

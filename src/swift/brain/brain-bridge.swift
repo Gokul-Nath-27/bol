@@ -24,6 +24,8 @@ final class BrainBridge {
 		case mission(job: String, name: String, update: MissionUpdate, sessionId: String?)
 		/// The skills Bol can use (the user's Claude Code skills, plugins' and projects').
 		case skills([Skill])
+		/// The models the active account can use, as Claude Code lists them.
+		case models([ModelCatalog.Reported])
 		/// An MCP server's sign-in page was opened in the browser (`url`), or couldn't be (`error`).
 		case mcpSignIn(name: String, url: String?, error: String?)
 		/// The sign-in ended: the server's status now (connected, failed, needs-auth when it timed out…).
@@ -198,6 +200,8 @@ final class BrainBridge {
 	func forget(thread sessionId: String) { send(command: .forgetThread(sessionId: sessionId)) }
 	/// Asks for an `mcpStatus` event.
 	func requestMCPStatus() { send(command: .mcpStatus) }
+	/// Asks for a `models` event.
+	func requestModels() { send(command: .models) }
 	func controlResult(id: String, result: ControlResult) {
 		send(command: .controlResult(id: id, text: result.text, isError: result.isError, images: result.imagePaths))
 	}
@@ -219,6 +223,7 @@ final class BrainBridge {
 		case continueSession(sessionId: String)
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
 		case mcpStatus
+		case models
 		case setModel(model: String)
 
 		private enum Key: String, CodingKey {
@@ -254,6 +259,8 @@ final class BrainBridge {
 				try container.encode(sessionId, forKey: .sessionId)
 			case .mcpStatus:
 				try container.encode("mcpStatus", forKey: .type)
+			case .models:
+				try container.encode("models", forKey: .type)
 			case .setModel(let model):
 				try container.encode("setModel", forKey: .type)
 				try container.encode(model, forKey: .model)
@@ -280,18 +287,20 @@ final class BrainBridge {
 		case screen(reason: String, job: String?)
 		case task(job: String, name: String, status: TaskStatus, update: MissionUpdate, sessionId: String?)
 		case skills([Skill])
+		case models([ModelCatalog.Reported])
 		case mcpSignIn(name: String, url: String?, error: String?)
 		case mcpSignInDone(name: String, status: String)
 		case log(String)
 
 		private enum Kind: String, Decodable {
-			case ready, tool, text, result, idle, control, mcpStatus, screen, task, skills, mcpSignIn,
+			case ready, tool, text, result, idle, control, mcpStatus, screen, task, skills, models, mcpSignIn,
 				mcpSignInDone, log
 		}
 		private enum Key: String, CodingKey {
 			case type, name, summary, text, isError, isInterrupted, isDelegated, resultId, id, reason, msg, job, seq,
 				action, servers,
-				problems, status, skills, url, error, sessionId, state, step, question, account, tokens, costUsd,
+				problems, status, skills, models, url, error, sessionId, state, step, question, account, tokens,
+				costUsd,
 				activityAt
 		}
 
@@ -342,6 +351,7 @@ final class BrainBridge {
 						}),
 					sessionId: try? c.decodeIfPresent(String.self, forKey: .sessionId))
 			case .skills: self = .skills(try c.decode([Skill].self, forKey: .skills))
+			case .models: self = .models(try c.decode([ModelCatalog.Reported].self, forKey: .models))
 			case .mcpSignIn:
 				self = .mcpSignIn(
 					name: try c.decode(String.self, forKey: .name),
@@ -392,6 +402,7 @@ final class BrainBridge {
 			onEvent?(.task(job: job, name: name, status: status))
 			onEvent?(.mission(job: job, name: name, update: update, sessionId: sessionId))
 		case .skills(let skills): onEvent?(.skills(skills))
+		case .models(let models): onEvent?(.models(models))
 		case .mcpSignIn(let name, let url, let error): onEvent?(.mcpSignIn(name: name, url: url, error: error))
 		case .mcpSignInDone(let name, let status): onEvent?(.mcpSignInDone(name: name, status: status))
 		case .screen(let reason, let job): onEvent?(.screen(reason: reason, job: job))

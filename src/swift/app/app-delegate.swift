@@ -66,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.onRequestMCPStatus = { [weak controller] in controller?.brain.requestMCPStatus() }
 		model.onSignIn = { [weak controller] name in controller?.brain.signIn(server: name) }
 		controller.onSkills = { [weak model] skills in model?.skills = skills }
+		controller.onModels = { [weak model] models in model?.update(models: models) }
+		model.onRequestModels = { [weak controller] in controller?.brain.requestModels() }
 		controller.onMCPSignIn = { [weak model] name, isWaiting in
 			if isWaiting { model?.signingIn.insert(name) } else { model?.signingIn.remove(name) }
 		}
@@ -497,10 +499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		let model = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
 		model.image = symbolImage(name: "sparkle")
 		let modelMenu = NSMenu()
-		for option in ClaudeModel.allCases {
+		for option in session.settings.model.modelOptions {
 			let entry = item(title: option.title, action: #selector(pickModel(_:)))
-			entry.representedObject = option.rawValue
-			entry.state = config.claudeModel == option ? .on : .off
+			entry.representedObject = option.id
+			entry.toolTip = option.subtitle
+			entry.state = config.claudeModel.rawValue == option.id ? .on : .off
 			modelMenu.addItem(entry)
 		}
 		model.submenu = modelMenu
@@ -593,8 +596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	@objc private func pickModel(_ sender: NSMenuItem) {
-		guard let id = sender.representedObject as? String, let model = ClaudeModel(rawValue: id) else { return }
-		session?.settings.model.config.claudeModel = model
+		guard let id = sender.representedObject as? String else { return }
+		session?.settings.model.config.claudeModel = ClaudeModel(rawValue: id)
 	}
 
 	@objc private func openSettings() { session?.settings.show() }

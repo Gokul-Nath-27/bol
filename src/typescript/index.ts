@@ -17,6 +17,7 @@ import {
 	messageTask,
 	reloadCustomServers,
 	requestMcpStatus,
+	requestModels,
 	resetSession,
 	say,
 	setModel,
@@ -66,6 +67,9 @@ rl.on('line', async (line) => {
 			break
 		case 'forgetThread':
 			await forgetThread({ sessionId: cmd.sessionId })
+			break
+		case 'models':
+			await requestModels()
 			break
 		case 'setModel':
 			await setModel({ model: cmd.model })

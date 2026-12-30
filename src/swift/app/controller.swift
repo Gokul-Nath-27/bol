@@ -88,6 +88,7 @@ final class Controller {
 	var onBrainState: ((BrainState) -> Void)?
 	var onMCPStatus: ((MCPStatusReport) -> Void)?
 	var onSkills: (([BrainBridge.Skill]) -> Void)?
+	var onModels: (([ModelCatalog.Reported]) -> Void)?
 	/// Show a task in the Threads window (the updates list's Open).
 	var onOpenTask: ((String) -> Void)?
 	/// An MCP sign-in started (`isWaiting`) or ended, for Settings.
@@ -1036,6 +1037,9 @@ final class Controller {
 		case .skills(let skills):
 			Log.info(message: "skills: \(skills.map(\.name).joined(separator: ", "))")
 			onSkills?(skills)
+		case .models(let models):
+			Log.info(message: "models: \(models.map(\.id).joined(separator: ", "))")
+			onModels?(models)
 		case .mcpSignIn(let name, _, let error?):
 			onMCPSignIn?(name, false)
 			if state == .idle { hud.error(title: "Couldn't sign in to \(name)", detail: error) }
