@@ -73,6 +73,7 @@ struct SettingsView: View {
 						case .dictation: DictationPane(model: model, history: model.dictations)
 						case .shortcuts: ShortcutsPane(model: model)
 						case .memory: MemoryPane(model: model)
+						case .remote: RemotePane(model: model)
 						case .general: GeneralPane(model: model)
 						}
 					}

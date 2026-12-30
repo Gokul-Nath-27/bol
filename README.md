@@ -64,8 +64,11 @@ certificate named "Bol Local Signing" in Keychain Access (or set `BOL_LOCAL_IDEN
 
 ```
 src/swift/        the menu-bar app (app, audio, speech-to-text, text-to-speech, hud, dictation, threads, settings…)
+src/remote-bridge/ RemoteBridge: the HTTP + SSE server the Bol Android app talks to (off by default, Settings → Remote)
+src/remote-dev/   bol-remote-dev: RemoteBridge on a fake backend, for curl and phone UI work
 src/typescript/   the brain: Claude Agent SDK, compiled to one executable
 tests/swift/      Swift Testing suites
+tests/remote-bridge/ RemoteBridge suites (protocol, auth, rate limits, a real server on a local port)
 tests/typescript/ bun test suites for the brain
 website/          agentbol.com and the update feed (latest.json), a Cloudflare Worker
 assets/           app icon, entitlements, DMG window design

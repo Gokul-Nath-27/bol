@@ -20,6 +20,7 @@ enum SettingsPreview {
 			case .dictation: content = AnyView(DictationPane(model: model, history: model.dictations))
 			case .shortcuts: content = AnyView(ShortcutsPane(model: model))
 			case .memory: content = AnyView(MemoryPane(model: model))
+			case .remote: content = AnyView(RemotePane(model: model))
 			case .general: content = AnyView(GeneralPane(model: model))
 			}
 			let natural = NSHostingView(rootView: content.fixedSize())

@@ -1,0 +1,139 @@
+import AppKit
+import Foundation
+import RemoteBridge
+
+@MainActor
+final class RemoteAdapter: RemoteBackend {
+	private nonisolated(unsafe) unowned let controller: Controller
+	private var brainState = "starting"
+	private var isActive = false
+	private(set) lazy var bridge = RemoteBridge(
+		backend: self, vault: TokenVault(store: KeychainTokenStore()),
+		uploadsDirectory: Constants.bolDirectory.appendingPathComponent("remote-uploads"),
+		log: { Log.info(message: $0) })
+
+	nonisolated init(controller: Controller) { self.controller = controller }
+
+	var deviceName: String { Host.current().localizedName ?? "Mac" }
+
+	nonisolated func apply(config: Config) {
+		MainActor.assumeIsolated {
+			if config.isRemoteEnabled {
+				isActive = true
+				bridge.start(port: UInt16(clamping: config.remotePort))
+			} else if isActive {
+				isActive = false
+				bridge.stop()
+			}
+		}
+	}
+
+	nonisolated func observe(event: BrainBridge.Event) {
+		MainActor.assumeIsolated { handle(event: event) }
+	}
+
+	nonisolated func claim(reply text: String, isError: Bool, isDelegated: Bool) -> Bool {
+		MainActor.assumeIsolated {
+			isActive && bridge.publishReply(text: text, isError: isError, delegated: isDelegated)
+		}
+	}
+
+	nonisolated func added(item: InboxItem) {
+		MainActor.assumeIsolated {
+			guard isActive else { return }
+			bridge.publishInbox(Self.dto(item: item))
+		}
+	}
+
+	private func handle(event: BrainBridge.Event) {
+		guard isActive else { return }
+		switch event {
+		case .tool(let name, let summary, nil):
+			bridge.publishActivity(label: HUD.describe(tool: name, summary: summary).label)
+		case .narration(let text, nil):
+			bridge.publishNarration(text: text)
+		case .mission(let job, _, _, _):
+			if let task = controller.missionModel.task(id: job) { bridge.publishTask(Self.dto(task: task)) }
+			bridge.publishStatus(statusEvent())
+		case .ready:
+			brainState = "ready"
+			bridge.publishStatus(statusEvent())
+		case .restarted:
+			brainState = "restarting"
+			bridge.publishStatus(statusEvent())
+		default:
+			break
+		}
+	}
+
+	private func statusEvent() -> StatusEventDTO {
+		StatusEventDTO(brain: brainState, runningTasks: runningCount, unread: controller.unreadItems.count)
+	}
+
+	private var runningCount: Int { controller.missionModel.tasks.filter { $0.state == .running }.count }
+
+	// MARK: RemoteBackend
+
+	func status() -> StatusDTO {
+		StatusDTO(
+			version: UpdateChecker.currentVersion, brain: brainState, runningTasks: runningCount,
+			unread: controller.unreadItems.count)
+	}
+
+	func send(text: String, files: [URL]) { controller.sendFromRemote(text: text, files: files) }
+
+	func interrupt() { controller.interruptFromRemote() }
+
+	func tasks() -> [TaskDTO] {
+		controller.missionModel.tasks.filter { !$0.isClosed }.sorted { $0.activityAt > $1.activityAt }
+			.map(Self.dto(task:))
+	}
+
+	func task(id: String) -> TaskDetailDTO? {
+		guard let task = controller.missionModel.task(id: id) else { return nil }
+		let result = controller.store.items.last { $0.taskId == id && $0.state != .superseded }?.text
+		return TaskDetailDTO(task: Self.dto(task: task), result: result)
+	}
+
+	func stop(taskId: String) -> Bool {
+		guard controller.missionModel.task(id: taskId) != nil else { return false }
+		controller.stop(task: taskId)
+		return true
+	}
+
+	func message(taskId: String, text: String) -> Bool {
+		guard controller.missionModel.task(id: taskId) != nil else { return false }
+		controller.missionModel.reply(id: taskId, text: text)
+		return true
+	}
+
+	func inbox(unreadOnly: Bool) -> [InboxItemDTO] {
+		let items = unreadOnly ? controller.store.unread : controller.store.items.filter { $0.state != .superseded }
+		return items.sorted { $0.createdAt > $1.createdAt }.prefix(100).map(Self.dto(item:))
+	}
+
+	func dismiss(inboxId: String) -> Bool {
+		guard controller.store.item(id: inboxId) != nil else { return false }
+		controller.dismiss(item: inboxId)
+		return true
+	}
+
+	// MARK: Mapping
+
+	nonisolated static func dto(task: MissionTask) -> TaskDTO {
+		TaskDTO(
+			id: task.id, name: task.name, state: task.state.rawValue, step: task.step, question: task.question,
+			startedAt: milliseconds(task.startedAt), activityAt: milliseconds(task.activityAt), tokens: task.tokens,
+			costUsd: task.costUsd, isUnread: task.isUnread)
+	}
+
+	nonisolated static func dto(item: InboxItem) -> InboxItemDTO {
+		InboxItemDTO(
+			id: item.id, taskId: item.taskId, name: item.name, text: item.text, isError: item.isError,
+			state: item.state.rawValue, createdAt: milliseconds(item.createdAt))
+	}
+
+	private nonisolated static func milliseconds(_ date: Date) -> Int64 {
+		Int64((date.timeIntervalSince1970 * 1000).rounded())
+	}
+}

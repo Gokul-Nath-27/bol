@@ -48,6 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 		let model = SettingsModel(config: config, isPersisting: true)
 		model.dictations = controller.dictations
+		model.remote = RemoteControl(
+			status: { controller.remote.bridge.status() },
+			pairingURI: { controller.remote.bridge.pairingURI(name: controller.remote.deviceName) },
+			regenerateToken: { controller.remote.bridge.regenerateToken() })
 		model.onChange = { [weak self, weak controller] config in
 			controller?.reloadConfig(config: config)
 			self?.applyShortcuts(config: config)

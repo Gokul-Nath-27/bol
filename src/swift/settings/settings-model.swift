@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ApplicationServices
+import RemoteBridge
 import ServiceManagement
 import SwiftUI
 
@@ -110,6 +111,7 @@ final class SettingsModel: ObservableObject {
 	var onRequestAccounts: (() -> Void)?
 	var loginSession: ClaudeLogin.Session?
 	var onSignIn: ((String) -> Void)?
+	var remote: RemoteControl?
 
 	private var keyChecks: [APIKeyID: Task<Void, Never>] = [:]
 	private var isSampleStoppedByUser = false
@@ -371,4 +373,10 @@ final class SettingsModel: ObservableObject {
 		}
 		isLaunchingAtLogin = SMAppService.mainApp.status == .enabled
 	}
+}
+
+struct RemoteControl {
+	var status: () -> RemoteBridge.Status
+	var pairingURI: () -> String?
+	var regenerateToken: () -> Void
 }
