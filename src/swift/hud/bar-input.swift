@@ -270,8 +270,25 @@ final class BarPanel: NSPanel {
 	/// Esc reaching the panel itself (not the text field).
 	var onCancel: () -> Void = {}
 
-	override var canBecomeKey: Bool { acceptsKeys }
+	/// Holding the keyboard only so ⌘C reaches a selection in the reply.
+	var isKeyForSelection = false
+	var isDraggingSelection = false
+	var onSelectionChange: (Bool) -> Void = { _ in }
+	/// Keys pressed while the reply text has focus; true if handled.
+	var onStrayKey: (NSEvent) -> Bool = { _ in false }
+	var onSelectionKeyDone: () -> Void = {}
+
+	override var canBecomeKey: Bool { acceptsKeys || isKeyForSelection }
 	override var canBecomeMain: Bool { false }
+
+	func takeKeyForSelection() {
+		if !acceptsKeys { isKeyForSelection = true }
+		if !isKeyWindow { makeKey() }
+	}
+
+	func selectionClickEnded() {
+		if isKeyForSelection { onSelectionKeyDone() }
+	}
 
 	override func cancelOperation(_ sender: Any?) { onCancel() }
 }

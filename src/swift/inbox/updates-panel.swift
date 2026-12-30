@@ -37,6 +37,9 @@ struct UpdatesPanelView: View {
 									onPlay: { play(item.id) }
 								)
 								.id(item.id)
+								.contextMenu {
+									Button("Copy") { Clipboard.copy(reply: item.text) }
+								}
 								.onHover { inside in
 									if inside {
 										state.hovered = item.id
@@ -111,6 +114,11 @@ final class UpdatesPanel: NSPanel {
 
 	override func keyDown(with event: NSEvent) {
 		if !onKey(event) { super.keyDown(with: event) }
+	}
+
+	override func performKeyEquivalent(with event: NSEvent) -> Bool {
+		if event.type == .keyDown, onKey(event) { return true }
+		return super.performKeyEquivalent(with: event)
 	}
 
 }
@@ -202,6 +210,12 @@ final class UpdatesPanelController: NSObject {
 
 	@MainActor private func handle(_ event: NSEvent) -> Bool {
 		let items = UpdatesPanelLogic.items(unread: model.unread, history: model.history)
+		if BarKeys.edit(key: event.charactersIgnoringModifiers ?? "", modifiers: event.modifierFlags) == .copy {
+			guard let item = items.first(where: { $0.id == state.selected }) else { return false }
+			Clipboard.copy(reply: item.text)
+			return true
+		}
+		if event.modifierFlags.contains(.command) { return false }
 		switch Int(event.keyCode) {
 		case 53:
 			close()
