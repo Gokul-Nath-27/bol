@@ -1181,7 +1181,7 @@ final class Controller {
 			if isError { brainTask = .idle }  // a failed session reports nothing further
 			if remote.claim(reply: text, isError: isError, isDelegated: isDelegated) { return }
 			Log.info(message: "reply\(isError ? " (error)" : "")\(isDelegated ? " (handed to a task)" : ""): \(text)")
-			if !isThreadShown, isDelegated, !isError {
+			if !isThreadShown, isDelegated, !isError, HandoffReply.isBareAcknowledgement(text) {
 				return  // "On it" was already shown; the task reports when it's done
 			}
 			if case .listening = state {
