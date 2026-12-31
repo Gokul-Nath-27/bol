@@ -377,6 +377,6 @@ final class SettingsModel: ObservableObject {
 
 struct RemoteControl {
 	var status: () -> RemoteBridge.Status
-	var pairingURI: () -> String?
-	var regenerateToken: () -> Void
+	var pairingURI: () async -> Result<String, TokenProblem>
+	var regenerateToken: () async -> Result<String, TokenProblem>
 }

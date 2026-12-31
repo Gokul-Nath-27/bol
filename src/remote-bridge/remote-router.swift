@@ -21,12 +21,15 @@ final class RemoteRouter {
 	private let hub: EventHub
 	private let voice: RemoteVoice?
 	private let phone: PhoneBroker
+	private let log: (String) -> Void
 	private let transcriptions = TranscriptionSessions()
 
 	init(
 		vault: TokenVault, limiter: RateLimiter, backend: RemoteBackend, prompts: PromptTracker,
-		attachments: AttachmentStore, hub: EventHub, phone: PhoneBroker, voice: RemoteVoice? = nil
+		attachments: AttachmentStore, hub: EventHub, phone: PhoneBroker, voice: RemoteVoice? = nil,
+		log: @escaping (String) -> Void = { _ in }
 	) {
+		self.log = log
 		self.voice = voice
 		self.phone = phone
 		self.vault = vault
@@ -51,9 +54,15 @@ final class RemoteRouter {
 		if request.method == "GET", parts == ["health"] {
 			return .response(.json(OkDTO(ok: true, api: RemoteAPI.version)))
 		}
-		guard vault.isValid(header: request.header("Authorization")) else {
+		switch vault.check(header: request.header("Authorization")) {
+		case .valid: break
+		case .invalid:
 			limiter.recordAuthFailure(peer: peer)
+			log("remote: turned away \(peer): missing or wrong token")
 			return .response(.error(401, code: "unauthorized", message: "Missing or wrong token."))
+		case .unavailable:
+			return .response(
+				.error(503, code: "token_unavailable", message: "The Mac can't read its pairing token right now."))
 		}
 		limiter.recordAuthSuccess(peer: peer)
 		return await route(request, parts: parts)

@@ -77,7 +77,7 @@ MainActor.assumeIsolated {
 	backend.bridge = bridge
 	bridge.start(port: port)
 	print("bol-remote-dev on port \(port)")
-	print("pairing: \(bridge.pairingURI(name: "dev") ?? "-")")
+	Task { print("pairing: \((try? await bridge.pairingURI(name: "dev").get()) ?? "-")") }
 	print("phone: type `<tool> <json args>`, e.g. phone_open_app {\"name\":\"YouTube\"}")
 	bridge.phone.onChange = { print("phone: \($0.isConnected ? "linked, \($0.tools.map(\.name))" : "offline")") }
 	let phone = bridge.phone
