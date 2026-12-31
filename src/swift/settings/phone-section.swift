@@ -12,11 +12,12 @@ struct PhoneSummary: Equatable {
 	var tools: String
 	var lastSeen: String
 	var issues: [PhoneIssueDTO]
+	var isPaused: Bool
 
 	init(status: PhoneStatus, hasTailscale: Bool, now: Date = Date()) {
 		let seen = status.lastSeenMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
 		link = status.isConnected ? .linked : seen == nil ? .never : .away
-		let isPaused = status.isConnected && status.tools.isEmpty
+		isPaused = status.isConnected && status.tools.isEmpty
 		switch link {
 		case .linked: linkText = isPaused ? "Linked, but phone access is off" : "Linked"
 		case .away: linkText = "Not connected"
