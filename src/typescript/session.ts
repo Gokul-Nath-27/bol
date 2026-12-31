@@ -275,6 +275,19 @@ class Conversation {
 				settings: { autoMemoryEnabled: true, autoMemoryDirectory: MEMORY_DIR },
 				extraArgs: IS_CHROME_ENABLED ? { chrome: null } : {},
 				mcpServers: this.mcpServers({ custom }),
+				hooks: {
+					PostToolUse: [
+						{
+							matcher: `mcp__${PHONE_SERVER}__phone_notifications`,
+							hooks: [
+								async (input) => {
+									archive.noteTranscript({ sessionId: input.session_id, path: input.transcript_path })
+									return {}
+								},
+							],
+						},
+					],
+				},
 				// No product telemetry / error reporting (Datadog etc.) from Bol's Claude process.
 				// On the account's own Claude Code folder (no CLAUDE_CONFIG_DIR for ~/.claude).
 				env: accountEnv({

@@ -79,6 +79,29 @@ struct PhoneRig {
 		#expect(!rig.broker.report(id: command.id, result: PhoneResultDTO(state: .done)))
 	}
 
+	@Test func notificationContentsNeverReachTheLog() async throws {
+		let hub = EventHub()
+		let lines = Box<[String]>([])
+		let broker = PhoneBroker(hub: hub, timing: PhoneRig.fast, log: { lines.value.append($0) })
+		let ids = Box<[String]>([])
+		let token = hub.subscribe(
+			after: nil, device: "phone-1", replay: { _ in }, live: { _ in },
+			direct: { frame in
+				let json = String(decoding: frame, as: UTF8.self).components(separatedBy: "data: ").last ?? ""
+				let command = try? RemoteJSON.decoder.decode(PhoneCommandDTO.self, from: Data(json.utf8))
+				if let command { ids.value.append(command.id) }
+			})
+		defer { hub.unsubscribe(token) }
+		let tool = PhoneToolDTO(name: "phone_notifications", v: 1)
+		broker.hello(PhoneHelloDTO(deviceId: "phone-1", appVersion: "0.5", tools: [tool]))
+		async let outcome = broker.run(tool: tool.name, version: 1, args: .object(["app": .string("WhatsApp")]))
+		for _ in 0..<100 where ids.value.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+		let result = JSONValue.object(["message": .string("1 notification."), "notifications": .string("secret plan")])
+		#expect(broker.report(id: try #require(ids.value.first), result: PhoneResultDTO(state: .done, result: result)))
+		#expect(await outcome.text.contains("secret plan"))
+		#expect(!lines.value.isEmpty && !lines.value.joined().contains("secret"))
+	}
+
 	@Test func noAcceptanceMeansThePhoneDidNotRespond() async throws {
 		let rig = PhoneRig()
 		rig.connect()
