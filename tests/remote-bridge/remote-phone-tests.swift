@@ -223,6 +223,25 @@ struct PhoneRig {
 		_ = await outcome
 	}
 
+	@Test func theStatusCarriesVersionAndReasonsAndKeepsTheVersionWhileAway() throws {
+		let clock = PhoneClock()
+		let rig = PhoneRig(clock: { clock() })
+		let json = """
+			{"deviceId":"phone-1","appVersion":"0.8","phoneApi":1,"tools":[{"name":"phone_open_app","v":1}],"locked":false,
+			"overlay":true,"battery":81,"issues":[{"area":"screen","title":"Screen","reason":"Kept off."}]}
+			"""
+		let token = rig.connect()
+		rig.broker.hello(try RemoteJSON.decoder.decode(PhoneHelloDTO.self, from: Data(json.utf8)))
+		let linked = rig.broker.status()
+		#expect(linked.appVersion == "0.8" && linked.issues == [PhoneIssueDTO(area: "screen", title: "Screen", reason: "Kept off.")])
+		#expect(linked.lastSeenMs == clock.now)
+		rig.hub.unsubscribe(token)
+		let left = clock.now
+		clock.now += 60_000
+		let away = rig.broker.status()
+		#expect(!away.isConnected && away.appVersion == "0.8" && away.issues.isEmpty && away.lastSeenMs == left)
+	}
+
 	@Test func aMissingFileFailsBeforeReachingThePhone() async throws {
 		let rig = PhoneRig()
 		rig.connect()

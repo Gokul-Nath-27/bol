@@ -261,6 +261,30 @@ public struct PhoneToolDTO: Codable, Equatable, Sendable {
 	}
 }
 
+/// Something the phone can't offer right now, and why, in words the user can read.
+public struct PhoneIssueDTO: Codable, Equatable, Sendable {
+	public var area: String
+	public var title: String
+	public var reason: String
+	/// False when the phone itself undoes the fix, so asking the user to switch it on again is pointless.
+	public var canFix: Bool
+
+	public init(area: String, title: String, reason: String, canFix: Bool = true) {
+		self.area = area
+		self.title = title
+		self.reason = reason
+		self.canFix = canFix
+	}
+
+	public init(from decoder: Decoder) throws {
+		let fields = try decoder.container(keyedBy: CodingKeys.self)
+		area = String(try fields.decode(String.self, forKey: .area).prefix(40))
+		title = String(try fields.decode(String.self, forKey: .title).prefix(80))
+		reason = String(try fields.decode(String.self, forKey: .reason).prefix(300))
+		canFix = try fields.decodeIfPresent(Bool.self, forKey: .canFix) ?? true
+	}
+}
+
 public struct PhoneHelloDTO: Codable, Equatable {
 	public var deviceId: String
 	public var appVersion: String
@@ -270,10 +294,13 @@ public struct PhoneHelloDTO: Codable, Equatable {
 	public var overlay: Bool
 	public var a11y: Bool?
 	public var notif: Bool?
+	public var issues: [PhoneIssueDTO]?
+	public var battery: Int?
 
 	public init(
 		deviceId: String, appVersion: String, phoneApi: Int = PhoneAPI.version, tools: [PhoneToolDTO],
-		locked: Bool = false, overlay: Bool = true, a11y: Bool? = nil, notif: Bool? = nil
+		locked: Bool = false, overlay: Bool = true, a11y: Bool? = nil, notif: Bool? = nil,
+		issues: [PhoneIssueDTO]? = nil, battery: Int? = nil
 	) {
 		self.deviceId = deviceId
 		self.appVersion = appVersion
@@ -283,6 +310,8 @@ public struct PhoneHelloDTO: Codable, Equatable {
 		self.overlay = overlay
 		self.a11y = a11y
 		self.notif = notif
+		self.issues = issues
+		self.battery = battery
 	}
 }
 

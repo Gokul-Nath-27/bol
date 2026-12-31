@@ -218,7 +218,7 @@ final class RemoteRouter {
 		switch (request.method, parts.first ?? "", parts.count) {
 		case ("POST", "hello", 1):
 			guard let hello = decode(PhoneHelloDTO.self, from: request), !hello.deviceId.isEmpty,
-				hello.deviceId.count <= 64, hello.tools.count <= 100
+				hello.deviceId.count <= 64, hello.tools.count <= 100, (hello.issues?.count ?? 0) <= 20
 			else { return badRequest() }
 			phone.hello(hello)
 			return .response(.json(OkDTO(ok: true, api: RemoteAPI.version)))

@@ -95,7 +95,7 @@ rl.on('line', async (line) => {
 			break
 		case 'phoneStatus':
 			log({ msg: `phone: ${cmd.connected ? `linked, ${cmd.tools.length} tools` : 'offline'}` })
-			if (setPhoneStatus({ next: { connected: cmd.connected, tools: cmd.tools, locked: cmd.locked } }))
+			if (setPhoneStatus({ next: { connected: cmd.connected, tools: cmd.tools, locked: cmd.locked, issues: cmd.issues } }))
 				await refreshPhoneServers()
 			break
 		default:

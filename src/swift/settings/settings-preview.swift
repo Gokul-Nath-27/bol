@@ -1,4 +1,5 @@
 import AppKit
+import RemoteBridge
 import SwiftUI
 
 /// Debug aid: `Bol --render-settings <dir>` renders each Settings pane to a PNG and logs the width
@@ -20,7 +21,7 @@ enum SettingsPreview {
 			case .dictation: content = AnyView(DictationPane(model: model, history: model.dictations))
 			case .shortcuts: content = AnyView(ShortcutsPane(model: model))
 			case .memory: content = AnyView(MemoryPane(model: model))
-			case .remote: content = AnyView(RemotePane(model: model))
+			case .remote: content = AnyView(RemotePane(model: sampleRemote()))
 			case .general: content = AnyView(GeneralPane(model: model))
 			}
 			let natural = NSHostingView(rootView: content.fixedSize())
@@ -39,6 +40,28 @@ enum SettingsPreview {
 				to: URL(fileURLWithPath: directory).appendingPathComponent("\(pane.rawValue).png"))
 		}
 		renderWindow(to: directory)
+	}
+
+	/// A linked phone whose screen control keeps being switched off.
+	@MainActor static func sampleRemote() -> SettingsModel {
+		var config = Config()
+		config.isRemoteEnabled = true
+		let model = SettingsModel(config: config)
+		var phone = PhoneStatus.offline
+		phone.isConnected = true
+		phone.tools = (1...18).map { PhoneToolDTO(name: "tool-\($0)", v: 1) }
+		phone.appVersion = "0.8"
+		phone.issues = [
+			PhoneIssueDTO(
+				area: "screen", title: "See and use the screen",
+				reason:
+					"The phone's security app, most likely iManager, keeps switching it off: 3 times so far, last time after 20 seconds.",
+				canFix: false)
+		]
+		model.remote = RemoteControl(
+			status: { .init(isRunning: true, port: 8765, hosts: [], hasTailscale: true, problem: nil) },
+			phone: { phone }, pairingURI: { .success("") }, regenerateToken: { .success("") })
+		return model
 	}
 
 	/// Three accounts: one active, one limited, one signed out.

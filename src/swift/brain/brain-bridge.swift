@@ -251,7 +251,7 @@ final class BrainBridge {
 
 		private enum Key: String, CodingKey {
 			case type, text, job, seq, id, isError, images, image, sessionId, name, model, settings, connected, tools,
-				locked
+				locked, issues
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -310,6 +310,7 @@ final class BrainBridge {
 				try container.encode(status.isConnected, forKey: .connected)
 				try container.encode(status.tools, forKey: .tools)
 				try container.encode(status.isLocked, forKey: .locked)
+				try container.encode(status.issues, forKey: .issues)
 			}
 		}
 	}

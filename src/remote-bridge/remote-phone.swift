@@ -6,6 +6,9 @@ public struct PhoneStatus: Equatable, Sendable {
 	public var isLocked: Bool
 	public var hasOverlay: Bool
 	public var lastSeenMs: Int64?
+	/// Kept while the phone is away.
+	public var appVersion: String?
+	public var issues: [PhoneIssueDTO] = []
 
 	public static let offline = PhoneStatus(isConnected: false, tools: [], isLocked: false, hasOverlay: false)
 }
@@ -99,7 +102,8 @@ public final class PhoneBroker {
 		lastSeenMs = clock()
 		let undelivered = isStreaming ? pending.values.filter { !$0.isDelivered } : []
 		lock.unlock()
-		log("phone: hello from \(hello.deviceId) v\(hello.appVersion), \(hello.tools.count) tools")
+		let battery = hello.battery.map { ", battery \($0)%" } ?? ""
+		log("phone: hello from \(hello.deviceId) v\(hello.appVersion), \(hello.tools.count) tools\(battery)")
 		for item in undelivered { deliver(item) }
 		if !isStreaming { scheduleGraceCheck() }
 		notifyIfChanged()
@@ -113,6 +117,7 @@ public final class PhoneBroker {
 		lastSeenMs = clock()
 		let undelivered = isOpen ? pending.values.filter { !$0.isDelivered } : []
 		lock.unlock()
+		log("phone: stream \(isOpen ? "opened" : "closed")")
 		for item in undelivered { deliver(item) }
 		if !isOpen { scheduleGraceCheck() }
 		notifyIfChanged()
@@ -248,11 +253,13 @@ public final class PhoneBroker {
 		let isPresent = device.isStreaming || device.droppedAt.map { clock() - $0 < timing.graceMs } ?? false
 		guard isPresent else {
 			return PhoneStatus(
-				isConnected: false, tools: [], isLocked: false, hasOverlay: false, lastSeenMs: lastSeenMs)
+				isConnected: false, tools: [], isLocked: false, hasOverlay: false, lastSeenMs: lastSeenMs,
+				appVersion: device.hello.appVersion)
 		}
 		return PhoneStatus(
 			isConnected: true, tools: device.hello.tools, isLocked: device.hello.locked,
-			hasOverlay: device.hello.overlay, lastSeenMs: lastSeenMs)
+			hasOverlay: device.hello.overlay, lastSeenMs: clock(), appVersion: device.hello.appVersion,
+			issues: device.hello.issues ?? [])
 	}
 
 	private func after(ms: Int64, _ work: @escaping () -> Void) {

@@ -8,6 +8,14 @@ public final class RemoteBridge {
 		public var hosts: [String]
 		public var hasTailscale: Bool
 		public var problem: String?
+
+		public init(isRunning: Bool, port: UInt16, hosts: [String], hasTailscale: Bool, problem: String? = nil) {
+			self.isRunning = isRunning
+			self.port = port
+			self.hosts = hosts
+			self.hasTailscale = hasTailscale
+			self.problem = problem
+		}
 	}
 
 	public static let loopback = "127.0.0.1"
