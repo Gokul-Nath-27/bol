@@ -347,7 +347,7 @@ export function screenProblem({ status }: { status: PhoneStatus }): string | nul
 	if (issue == null) return null
 	const advice = issue.canFix
 		? 'It can be switched on in the Bol app on the phone: Settings, Phone access, See and use the screen.'
-		: "Switching it on again probably won't last, so don't suggest it."
+		: "Don't suggest switching it on again."
 	return `Not available right now. ${issue.reason} ${advice} Use links, apps, settings pages or a media search instead.`
 }
 

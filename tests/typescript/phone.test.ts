@@ -123,7 +123,7 @@ describe('when the phone keeps switching screen control off', () => {
 		const status = { ...linked(others), issues: [issue] }
 		const problem = screenProblem({ status })
 		expect(problem).toContain(issue.reason)
-		expect(problem).toContain("don't suggest it")
+		expect(problem).toContain("Don't suggest")
 		expect(problem).toContain('links')
 		expect(screenProblem({ status: { ...status, issues: [{ ...issue, canFix: true }] } })).toContain('can be switched on')
 		expect(makePhoneServer().offer({ status })).toBe(18)

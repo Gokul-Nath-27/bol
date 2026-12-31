@@ -42,7 +42,7 @@ enum SettingsPreview {
 		renderWindow(to: directory)
 	}
 
-	/// A linked phone whose screen control keeps being switched off.
+	/// A linked phone that has paused screen control.
 	@MainActor static func sampleRemote() -> SettingsModel {
 		var config = Config()
 		config.isRemoteEnabled = true
@@ -55,7 +55,7 @@ enum SettingsPreview {
 			PhoneIssueDTO(
 				area: "screen", title: "See and use the screen",
 				reason:
-					"The phone's security app, most likely iManager, keeps switching it off: 3 times so far, last time after 20 seconds.",
+					"The phone pauses it while its own Settings is open and switches it back on by itself, usually within a minute of leaving Settings. So Bol can open a settings page, but the user has to tap there.",
 				canFix: false)
 		]
 		model.remote = RemoteControl(
