@@ -2,7 +2,7 @@
 // The Mac owns the schemas; the phone's hello says which names and versions it has enabled, and only
 // that intersection is offered to the model, as the `bol-phone` MCP server.
 
-import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { emit } from './protocol'
 
@@ -414,17 +414,33 @@ async function runOnPhone({ spec, args }: { spec: PhoneToolSpec; args: Record<st
 	return toToolResult({ result: marked({ tool: spec.name, result: heldBack({ id, result }) }) })
 }
 
-/** A fresh server per session (an SDK MCP server serves one query at a time), or null when none is offered. */
-export function makePhoneServer({ status }: { status: PhoneStatus }): McpSdkServerConfigWithInstance | null {
-	const offered = offeredPhoneTools({ status })
-	if (offered.length === 0) return null
-	return createSdkMcpServer({
-		name: PHONE_SERVER,
-		version: '1.0.0',
-		tools: offered.map((spec) =>
-			tool(spec.name, spec.description, spec.shape, (args: Record<string, unknown>) => runOnPhone({ spec, args })),
-		),
+/**
+ * One server per conversation (an SDK MCP server serves one query at a time), kept for its whole life: the SDK
+ * ignores a new server under a name it already has, so a changed tool list has to come from the same server.
+ */
+export function makePhoneServer() {
+	const config: McpSdkServerConfigWithInstance = createSdkMcpServer({ name: PHONE_SERVER, version: '1.0.0', tools: [] })
+	const tools = PHONE_TOOLS.map((spec) => {
+		const registered = config.instance.registerTool(
+			spec.name,
+			{ description: spec.description, inputSchema: spec.shape as z.ZodRawShape },
+			(args: Record<string, unknown>) => runOnPhone({ spec, args }),
+		)
+		registered.disable()
+		return { spec, registered }
 	})
+	return {
+		config,
+		/** Offers what the phone has enabled now, telling a connected session about each change; returns how many. */
+		offer: ({ status }: { status: PhoneStatus }): number => {
+			const offered = offeredPhoneTools({ status })
+			for (const { spec, registered } of tools) {
+				const isOffered = offered.includes(spec)
+				if (registered.enabled !== isOffered) registered.update({ enabled: isOffered })
+			}
+			return offered.length
+		},
+	}
 }
 
 /** A few words for the voice bar while a phone tool runs. */

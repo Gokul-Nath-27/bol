@@ -59,7 +59,7 @@ import { loadCustomServers, type CustomServers } from './mcp-config'
 import { catalogueModels, fetchApiModels, listedModels, type ApiModel } from './models'
 import { emit, log } from './protocol'
 import { makeBolTools } from './screen'
-import { currentPhoneStatus, makePhoneServer, PHONE_PROMPT, PHONE_SERVER, phoneSignature, phoneSummary, PRIVATE_TOOLS_MATCHER, withPicture } from './phone'
+import { currentPhoneStatus, makePhoneServer, offeredPhoneTools, PHONE_PROMPT, PHONE_SERVER, phoneSummary, PRIVATE_TOOLS_MATCHER, withPicture } from './phone'
 import { exhaustiveGuard } from './utils'
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -131,6 +131,7 @@ class Conversation {
 	private isClosed = false
 	/** Bol's own tools, kept so the server set can be replaced live without recreating them. */
 	private readonly bolTools: ReturnType<typeof makeBolTools>
+	private readonly phone = makePhoneServer()
 	/** Requests sent but not yet answered: a task stays open while more are queued. */
 	private unanswered = 0
 	/** This turn handed work to a task, so its reply is only an acknowledgement. */
@@ -692,18 +693,8 @@ class Conversation {
 
 	/** The user's servers plus Bol's own, which always keeps its name. */
 	private mcpServers({ custom }: { custom: CustomServers }) {
-		// An SDK MCP server connects to one query at a time, so each conversation has its own.
-		const phone = this.phoneServer()
-		return { ...custom.servers, bol: this.bolTools, ...(phone == null ? {} : { [PHONE_SERVER]: phone }) }
-	}
-
-	private phone: { signature: string; server: ReturnType<typeof makePhoneServer> } | null = null
-
-	private phoneServer() {
-		const status = currentPhoneStatus()
-		const signature = phoneSignature({ status })
-		if (this.phone?.signature !== signature) this.phone = { signature, server: makePhoneServer({ status }) }
-		return this.phone.server
+		const isPhoneOffered = this.phone.offer({ status: currentPhoneStatus() }) > 0
+		return { ...custom.servers, bol: this.bolTools, ...(isPhoneOffered ? { [PHONE_SERVER]: this.phone.config } : {}) }
 	}
 
 	/** Settings picked another model: the session uses it from its next turn, no restart. */
@@ -720,7 +711,7 @@ class Conversation {
 		try {
 			const result = await this.query.setMcpServers(this.mcpServers({ custom }))
 			log({
-				msg: `mcp servers updated${this.job == null ? '' : ` job=${this.job}`}: +[${result.added.join(', ')}] -[${result.removed.join(', ')}]`,
+				msg: `mcp servers updated${this.job == null ? '' : ` job=${this.job}`}: +[${result.added.join(', ')}] -[${result.removed.join(', ')}], phone tools: ${offeredPhoneTools({ status: currentPhoneStatus() }).length}`,
 			})
 		} catch (e) {
 			log({ msg: `mcp servers update failed: ${e}` })

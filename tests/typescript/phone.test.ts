@@ -24,7 +24,7 @@ describe('offered phone tools', () => {
 	test('none while the phone is offline, even if it listed tools before', () => {
 		const status = { connected: false, tools: [{ name: 'phone_open_app', v: 1 }], locked: false }
 		expect(offeredPhoneTools({ status })).toEqual([])
-		expect(makePhoneServer({ status })).toBeNull()
+		expect(makePhoneServer().offer({ status })).toBe(0)
 	})
 
 	test('only the intersection of the Mac schemas and what the phone enabled, at the same version', () => {
@@ -34,7 +34,7 @@ describe('offered phone tools', () => {
 			{ name: 'phone_teleport', v: 1 },
 		])
 		expect(offeredPhoneTools({ status }).map((t) => t.name)).toEqual(['phone_open_app'])
-		expect(makePhoneServer({ status })?.name).toBe('bol-phone')
+		expect(makePhoneServer().offer({ status })).toBe(1)
 	})
 
 	test('every tool is offered when the phone enables them all', () => {
