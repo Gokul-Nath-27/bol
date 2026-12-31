@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.dictations = controller.dictations
 		model.remote = RemoteControl(
 			status: { controller.remote.bridge.status() },
+			phone: { controller.remote.bridge.phone.status() },
 			pairingURI: { await controller.remote.bridge.pairingURI(name: controller.remote.deviceName) },
 			regenerateToken: { await controller.remote.bridge.regenerateToken() })
 		model.onChange = { [weak self, weak controller] config in

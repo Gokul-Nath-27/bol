@@ -23,7 +23,7 @@
 //                    | {type:"accounts", active, reason, isAllLimited, resumesAt, accounts: [{id, status, limitedUntil}]}:
 //                      after every account decision and on request
 // Phone control (phone.ts): {type:"phone", id, name, v, args} on stdout; the app relays it over RemoteBridge and
-// answers {type:"phoneResult", id, text, isError, image?}, `image` a base64 JPEG. {type:"phoneStatus", connected, tools: [{name, v}], locked}
+// answers {type:"phoneResult", id, text, isError, image?}, `image` a base64 JPEG. {type:"phoneStatus", connected, tools: [{name, v}], locked, issues}
 // arrives on stdin whenever the phone links, drops or changes its enabled tools.
 // {type:"mcpStatus"} on stdin asks for one; it's also sent when servers connect or mcp.json changes.
 // `control` asks the app to operate the Mac (see control.ts); it answers with
@@ -68,6 +68,9 @@ export const Command = z.discriminatedUnion('type', [
 		connected: z.boolean(),
 		tools: z.array(z.object({ name: z.string(), v: z.number().int() })),
 		locked: z.boolean(),
+		issues: z
+			.array(z.object({ area: z.string(), title: z.string(), reason: z.string(), canFix: z.boolean() }))
+			.default([]),
 	}),
 ])
 export type Command = z.infer<typeof Command>

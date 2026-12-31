@@ -5,6 +5,7 @@ import SwiftUI
 struct RemotePane: View {
 	@ObservedObject var model: SettingsModel
 	@State private var status: RemoteBridge.Status?
+	@State private var phone: PhoneStatus?
 	@State private var code: String?
 	@State private var problem: String?
 	@State private var isWaiting = false
@@ -29,7 +30,12 @@ struct RemotePane: View {
 					SettingsRow("Status", icon: "network") { statusView }
 				}
 			}
-			if model.config.isRemoteEnabled { pairing }
+			if model.config.isRemoteEnabled {
+				if let phone {
+					PhoneSection(summary: PhoneSummary(status: phone, hasTailscale: status?.hasTailscale ?? true))
+				}
+				pairing
+			}
 		}
 		.onAppear(perform: refresh)
 		.onDisappear { code = nil }
@@ -95,7 +101,10 @@ struct RemotePane: View {
 		}
 	}
 
-	private func refresh() { status = model.remote?.status() }
+	private func refresh() {
+		status = model.remote?.status()
+		phone = model.remote?.phone()
+	}
 
 	private func fetch(then use: @escaping (String) -> Void) { run({ await $0.pairingURI() }, then: use) }
 

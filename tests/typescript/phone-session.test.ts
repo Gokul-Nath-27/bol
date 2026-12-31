@@ -24,9 +24,9 @@ function startBrain() {
 	})
 	stop = () => brain.kill()
 	return {
-		phoneOffers: (count: number) => {
+		phoneOffers: (count: number, issues: object[] = []) => {
 			const tools = PHONE_TOOLS.slice(0, count).map(({ name, v }) => ({ name, v }))
-			brain.stdin.write(JSON.stringify({ type: 'phoneStatus', connected: count > 0, tools, locked: false }) + '\n')
+			brain.stdin.write(JSON.stringify({ type: 'phoneStatus', connected: count > 0, tools, locked: false, issues }) + '\n')
 			brain.stdin.flush()
 		},
 		/** Waits for Claude Code to see exactly the first `count` phone tools, and returns what it last saw. */
@@ -57,6 +57,8 @@ test('a running conversation sees phone tools appear, disappear and come back', 
 	expect(await seenTools(25)).toEqual(names(25))
 	phoneOffers(18)
 	expect(await seenTools(18)).toEqual(names(18))
+	phoneOffers(18, [{ area: 'screen', title: 'Screen', reason: 'Kept off.', canFix: false }])
+	expect(await seenTools(19)).toEqual([...names(18), 'phone_screen'])
 	phoneOffers(0)
 	phoneOffers(25)
 	expect(await seenTools(25)).toEqual(names(25))
