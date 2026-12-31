@@ -32,7 +32,7 @@ public final class RemoteBridge {
 		phone = PhoneBroker(hub: hub, timing: phoneTiming, log: log)
 		let router = RemoteRouter(
 			vault: vault, limiter: RateLimiter(), backend: backend, prompts: prompts,
-			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub, phone: phone, voice: voice)
+			attachments: AttachmentStore(directory: uploadsDirectory), hub: hub, phone: phone, voice: voice, log: log)
 		server = HTTPServer(router: router, hub: hub, log: log)
 	}
 
@@ -63,14 +63,25 @@ public final class RemoteBridge {
 			hasTailscale: LocalAddresses.tailscaleIPv4() != nil, problem: problem)
 	}
 
-	public func pairingURI(name: String) -> String? {
-		guard isRunning, let token = vault.token() else { return nil }
+	/// The Keychain may ask the user first, so it is read off the main thread.
+	public func pairingURI(name: String) async -> Result<String, TokenProblem> {
+		let vault = vault
+		let token = await Self.offMain { vault.token() }
 		let host = LocalAddresses.tailscaleIPv4() ?? Self.loopback
-		return RemotePairing.uri(host: host, port: port, token: token, name: name)
+		return token.map { RemotePairing.uri(host: host, port: port, token: $0, name: name) }
 	}
 
 	@discardableResult
-	public func regenerateToken() -> Bool { vault.regenerate() != nil }
+	public func regenerateToken() async -> Result<String, TokenProblem> {
+		let vault = vault
+		return await Self.offMain { vault.regenerate() }
+	}
+
+	private nonisolated static func offMain<T>(_ work: @escaping () -> T) async -> T {
+		await withCheckedContinuation { done in
+			DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: work()) }
+		}
+	}
 
 	public var hasPendingPrompt: Bool { prompts.hasPending }
 

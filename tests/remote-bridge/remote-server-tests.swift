@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 
 @testable import RemoteBridge
@@ -47,9 +48,10 @@ struct Harness {
 	let port = UInt16.random(in: 20000..<40000)
 	let uploads = FileManager.default.temporaryDirectory.appendingPathComponent("up-\(UUID().uuidString)")
 
-	init(voice: RemoteVoice? = nil) {
+	init(voice: RemoteVoice? = nil, store: TokenStore? = nil) {
 		bridge = RemoteBridge(
-			backend: backend, vault: TokenVault(store: MemoryTokenStore(token: token)), uploadsDirectory: uploads,
+			backend: backend, vault: TokenVault(store: store ?? MemoryTokenStore(token: token)),
+			uploadsDirectory: uploads,
 			voice: voice, log: { _ in })
 		bridge.start(port: port)
 	}
@@ -87,6 +89,16 @@ struct Harness {
 		#expect(try await h.request("GET", "/status", token: "").0 == 401)
 		#expect(try await h.request("GET", "/status", token: "wrong").0 == 401)
 		#expect(try await h.request("GET", "/status").0 == 200)
+	}
+
+	@Test func anUnreadableKeychainAsksThePhoneToRetryInsteadOfRejectingIt() async throws {
+		final class Refusing: TokenStore {
+			func read(isInteractive: Bool) -> TokenRead { .failed(errSecAuthFailed) }
+			func save(_ token: String) -> Bool { false }
+		}
+		let h = Harness(store: Refusing())
+		defer { h.bridge.stop() }
+		for _ in 0..<8 { #expect(try await h.request("GET", "/status").0 == 503) }
 	}
 
 	@Test func listensOnLoopbackOnly_whenTailscaleIsAbsent() async throws {

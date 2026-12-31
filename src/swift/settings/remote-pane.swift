@@ -5,7 +5,9 @@ import SwiftUI
 struct RemotePane: View {
 	@ObservedObject var model: SettingsModel
 	@State private var status: RemoteBridge.Status?
-	@State private var isRevealed = false
+	@State private var code: String?
+	@State private var problem: String?
+	@State private var isWaiting = false
 	@State private var isCopied = false
 	private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -30,7 +32,7 @@ struct RemotePane: View {
 			if model.config.isRemoteEnabled { pairing }
 		}
 		.onAppear(perform: refresh)
-		.onDisappear { isRevealed = false }
+		.onDisappear { code = nil }
 		.onReceive(tick) { _ in refresh() }
 		.animation(.easeOut(duration: 0.2), value: model.config.isRemoteEnabled)
 	}
@@ -40,7 +42,7 @@ struct RemotePane: View {
 			title: "Pair a phone",
 			footer: "Open Bol on the phone and scan this. The code holds the access token: don't share it."
 		) {
-			if isRevealed, let uri = model.remote?.pairingURI(), let image = RemotePairing.qrImage(text: uri) {
+			if let code, let image = RemotePairing.qrImage(text: code) {
 				HStack {
 					Spacer()
 					Image(decorative: image, scale: 1).interpolation(.none).resizable().frame(width: 200, height: 200)
@@ -50,23 +52,29 @@ struct RemotePane: View {
 				}
 				.padding(.vertical, 8)
 			}
+			if let problem {
+				SettingsRow("Couldn't get the code", icon: "exclamationmark.triangle", help: problem) { EmptyView() }
+			}
 			SettingsRow(
-				isRevealed ? "Hide pairing code" : "Show pairing code", icon: "qrcode",
+				code != nil ? "Hide pairing code" : "Show pairing code", icon: "qrcode",
 				help: status?.hasTailscale == false
 					? "Tailscale isn't running here, so the code points at this Mac only" : nil
 			) {
-				Button(isRevealed ? "Hide" : "Show") { isRevealed.toggle() }.buttonStyle(SubtleButtonStyle())
+				Button(code != nil ? "Hide" : "Show") {
+					if code != nil { code = nil } else { fetch { code = $0 } }
+				}.buttonStyle(SubtleButtonStyle()).disabled(isWaiting)
 			}
 			SettingsRow("Pairing link", icon: "link", help: "For typing into the phone by hand") {
-				Button(isCopied ? "Copied" : "Copy") { copy() }.buttonStyle(SubtleButtonStyle())
+				Button(isCopied ? "Copied" : "Copy") { fetch(then: copy) }.buttonStyle(SubtleButtonStyle())
+					.disabled(isWaiting)
 			}
 			SettingsRow(
 				"New token", icon: "arrow.triangle.2.circlepath", help: "Signs the phone out until you scan again"
 			) {
 				Button("Regenerate") {
-					model.remote?.regenerateToken()
-					isRevealed = false
-				}.buttonStyle(SubtleButtonStyle())
+					code = nil
+					run({ await $0.regenerateToken() }) { _ in }
+				}.buttonStyle(SubtleButtonStyle()).disabled(isWaiting)
 			}
 		}
 	}
@@ -89,8 +97,26 @@ struct RemotePane: View {
 
 	private func refresh() { status = model.remote?.status() }
 
-	private func copy() {
-		guard let uri = model.remote?.pairingURI() else { return }
+	private func fetch(then use: @escaping (String) -> Void) { run({ await $0.pairingURI() }, then: use) }
+
+	private func run(
+		_ work: @escaping (RemoteControl) async -> Result<String, TokenProblem>, then use: @escaping (String) -> Void
+	) {
+		guard let remote = model.remote else { return }
+		isWaiting = true
+		Task { @MainActor in
+			let result = await work(remote)
+			isWaiting = false
+			switch result {
+			case .success(let value):
+				problem = nil
+				use(value)
+			case .failure(let failure): problem = failure.message
+			}
+		}
+	}
+
+	private func copy(_ uri: String) {
 		NSPasteboard.general.clearContents()
 		NSPasteboard.general.setString(uri, forType: .string)
 		isCopied = true

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 
 @testable import RemoteBridge
@@ -19,33 +20,104 @@ import Testing
 		#expect(a.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
 	}
 
-	@Test func vaultCreatesOnceAndKeepsTheToken() {
-		let store = MemoryTokenStore()
-		let first = TokenVault(store: store).token()
-		#expect(first != nil)
-		#expect(TokenVault(store: store).token() == first)
+	private let digests = FileManager.default.temporaryDirectory.appendingPathComponent("digest-\(UUID().uuidString)")
+
+	private final class StubbornStore: TokenStore {
+		var read: TokenRead
+		var isPromptAnswered = false
+		private(set) var prompts = 0
+		private(set) var saves = 0
+		private let token: String?
+
+		init(_ read: TokenRead, token: String? = nil) {
+			self.read = read
+			self.token = token
+		}
+
+		func read(isInteractive: Bool) -> TokenRead {
+			if isInteractive { prompts += 1 }
+			if isInteractive, isPromptAnswered, let token { return .found(token) }
+			return read
+		}
+
+		func save(_ token: String) -> Bool {
+			saves += 1
+			read = .found(token)
+			return true
+		}
 	}
 
-	@Test func regeneratingRevokesTheOldToken() {
-		let vault = TokenVault(store: MemoryTokenStore())
-		let old = vault.token()!
-		#expect(vault.isValid(header: "Bearer \(old)"))
-		let fresh = vault.regenerate()!
-		#expect(!vault.isValid(header: "Bearer \(old)"))
-		#expect(vault.isValid(header: "Bearer \(fresh)"))
+	@Test func vaultCreatesOnceAndKeepsTheToken() throws {
+		let store = MemoryTokenStore()
+		let first = try TokenVault(store: store).token().get()
+		#expect(try TokenVault(store: store).token().get() == first)
+	}
+
+	@Test func regeneratingRevokesTheOldToken() throws {
+		let vault = TokenVault(store: MemoryTokenStore(), digestFile: TokenDigestFile(url: digests))
+		let old = try vault.token().get()
+		#expect(vault.check(header: "Bearer \(old)") == .valid)
+		let fresh = try vault.regenerate().get()
+		#expect(vault.check(header: "Bearer \(old)") == .invalid)
+		#expect(vault.check(header: "Bearer \(fresh)") == .valid)
 	}
 
 	@Test func headerMustBeABearerToken() {
-		let vault = TokenVault(store: MemoryTokenStore(token: String(repeating: "a", count: 43)))
-		#expect(!vault.isValid(header: nil))
-		#expect(!vault.isValid(header: String(repeating: "a", count: 43)))
-		#expect(!vault.isValid(header: "Basic \(String(repeating: "a", count: 43))"))
-		#expect(vault.isValid(header: "Bearer \(String(repeating: "a", count: 43))"))
+		let token = String(repeating: "a", count: 43)
+		let vault = TokenVault(store: MemoryTokenStore(token: token))
+		#expect(vault.check(header: nil) == .invalid)
+		#expect(vault.check(header: token) == .invalid)
+		#expect(vault.check(header: "Basic \(token)") == .invalid)
+		#expect(vault.check(header: "Bearer \(token)") == .valid)
 	}
 
-	@Test func aShortStoredTokenIsReplaced() {
+	@Test func aShortStoredTokenIsReplaced() throws {
 		let vault = TokenVault(store: MemoryTokenStore(token: "short"))
-		#expect(vault.token()?.count == 43)
+		#expect(try vault.token().get().count == 43)
+	}
+
+	@Test func aRefusedKeychainNeverReplacesTheToken() {
+		let store = StubbornStore(.failed(errSecAuthFailed))
+		let vault = TokenVault(store: store)
+		#expect(vault.token() == .failure(.keychainRefused(errSecAuthFailed)))
+		#expect(vault.check(header: "Bearer \(TokenVault.generate())") == .unavailable)
+		#expect(store.saves == 0)
+	}
+
+	@Test func aPairedPhoneSurvivesAReinstallWithoutAKeychainPrompt() throws {
+		let token = try TokenVault(store: MemoryTokenStore(), digestFile: TokenDigestFile(url: digests)).token().get()
+		let store = StubbornStore(.failed(errSecAuthFailed))
+		let reinstalled = TokenVault(store: store, digestFile: TokenDigestFile(url: digests))
+		#expect(reinstalled.check(header: "Bearer \(token)") == .valid)
+		#expect(reinstalled.check(header: "Bearer \(TokenVault.generate())") == .invalid)
+		#expect(store.prompts == 0 && store.saves == 0)
+	}
+
+	@Test func requestsNeverPromptAndWorkOnceTheKeychainIsAllowed() throws {
+		let token = TokenVault.generate()
+		let store = StubbornStore(.failed(errSecAuthFailed), token: token)
+		let vault = TokenVault(store: store, digestFile: TokenDigestFile(url: digests))
+		#expect(vault.check(header: "Bearer \(token)") == .unavailable)
+		#expect(store.prompts == 0)
+		store.isPromptAnswered = true
+		#expect(try vault.token().get() == token)
+		#expect(vault.check(header: "Bearer \(token)") == .valid)
+	}
+
+	@Test func aVanishedKeychainItemDoesNotSignThePhoneOut() throws {
+		let token = try TokenVault(store: MemoryTokenStore(), digestFile: TokenDigestFile(url: digests)).token().get()
+		let store = StubbornStore(.missing)
+		let vault = TokenVault(store: store, digestFile: TokenDigestFile(url: digests))
+		#expect(vault.token() == .failure(.tokenLost))
+		#expect(vault.check(header: "Bearer \(token)") == .valid)
+		#expect(store.saves == 0)
+	}
+
+	@Test func theDigestFileIsPrivateAndHoldsNoToken() throws {
+		let token = try TokenVault(store: MemoryTokenStore(), digestFile: TokenDigestFile(url: digests)).token().get()
+		let mode = try FileManager.default.attributesOfItem(atPath: digests.path)[.posixPermissions] as? Int
+		#expect(mode == 0o600)
+		#expect(try !String(contentsOf: digests, encoding: .utf8).contains(token))
 	}
 }
 

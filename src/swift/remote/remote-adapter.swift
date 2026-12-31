@@ -8,7 +8,11 @@ final class RemoteAdapter: RemoteBackend {
 	private var brainState = "starting"
 	private var isActive = false
 	private(set) lazy var bridge = RemoteBridge(
-		backend: self, vault: TokenVault(store: KeychainTokenStore()),
+		backend: self,
+		vault: TokenVault(
+			store: KeychainTokenStore(),
+			digestFile: TokenDigestFile(url: Constants.bolDirectory.appendingPathComponent("remote-token.sha256")),
+			log: { Log.info(message: $0) }),
 		uploadsDirectory: Constants.bolDirectory.appendingPathComponent("remote-uploads"),
 		voice: RemoteVoiceAdapter(
 			config: { [unowned controller] in controller.config }, isFaked: Controller.isSpeechFaked),
