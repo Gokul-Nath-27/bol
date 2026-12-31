@@ -88,6 +88,10 @@ MainActor.assumeIsolated {
 			let args = parts.count > 1 ? (try? JSONDecoder().decode(JSONValue.self, from: Data(parts[1].utf8))) : nil
 			Task {
 				let outcome = await phone.run(tool: tool, version: 1, args: args ?? .object([:]))
+				if let image = outcome.image, let folder = ProcessInfo.processInfo.environment["BOL_DEV_SHOTS"] {
+					let file = URL(fileURLWithPath: folder).appendingPathComponent("\(RemoteClock.nowMs()).jpg")
+					try? Data(base64Encoded: image)?.write(to: file)
+				}
 				print("phone \(tool): \(outcome.isError ? "error: " : "")\(outcome.text)")
 			}
 		}

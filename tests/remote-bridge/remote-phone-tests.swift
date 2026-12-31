@@ -102,6 +102,18 @@ struct PhoneRig {
 		#expect(!lines.value.isEmpty && !lines.value.joined().contains("secret"))
 	}
 
+	@Test func aScreenAndItsPictureArriveButAreNeverLogged() throws {
+		let result = JSONValue.object([
+			"message": .string("Read the screen."), "screen": .string("app: \"Notes\"\n[1.1] text \"secret plan\""),
+			"screenshot": .string("U0VDUkVU"),
+		])
+		let outcome = PhoneBroker.outcome(PhoneResultDTO(state: .done, result: result))
+		#expect(outcome.text == "Read the screen.\napp: \"Notes\"\n[1.1] text \"secret plan\"")
+		#expect(outcome.image == "U0VDUkVU" && outcome.logLine == "done")
+		let denied = PhoneBroker.outcome(PhoneResultDTO(state: .denied, error: "Declined on the phone"))
+		#expect(denied.logLine.contains("Declined") && denied.image == nil)
+	}
+
 	@Test func noAcceptanceMeansThePhoneDidNotRespond() async throws {
 		let rig = PhoneRig()
 		rig.connect()

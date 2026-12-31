@@ -59,7 +59,7 @@ import { loadCustomServers, type CustomServers } from './mcp-config'
 import { catalogueModels, fetchApiModels, listedModels, type ApiModel } from './models'
 import { emit, log } from './protocol'
 import { makeBolTools } from './screen'
-import { currentPhoneStatus, makePhoneServer, PHONE_PROMPT, PHONE_SERVER, phoneSignature, phoneSummary } from './phone'
+import { currentPhoneStatus, makePhoneServer, PHONE_PROMPT, PHONE_SERVER, phoneSignature, phoneSummary, PRIVATE_TOOLS_MATCHER, withPicture } from './phone'
 import { exhaustiveGuard } from './utils'
 
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -278,11 +278,14 @@ class Conversation {
 				hooks: {
 					PostToolUse: [
 						{
-							matcher: `mcp__${PHONE_SERVER}__phone_notifications`,
+							matcher: PRIVATE_TOOLS_MATCHER,
 							hooks: [
 								async (input) => {
 									archive.noteTranscript({ sessionId: input.session_id, path: input.transcript_path })
-									return {}
+									if (input.hook_event_name !== 'PostToolUse') return {}
+									const updatedToolOutput = withPicture({ output: input.tool_response })
+									if (updatedToolOutput == null) return {}
+									return { hookSpecificOutput: { hookEventName: 'PostToolUse' as const, updatedToolOutput } }
 								},
 							],
 						},

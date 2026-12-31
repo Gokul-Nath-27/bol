@@ -40,7 +40,9 @@ rl.on('line', async (line) => {
 	try {
 		cmd = Command.parse(JSON.parse(line))
 	} catch (e) {
-		log({ msg: `bad command ${line.slice(0, 200)}: ${e}` })
+		// Phone results hold messages and screens, so they never reach the log.
+		const shown = line.includes('"phoneResult"') ? 'phoneResult' : `${line.slice(0, 200)}: ${e}`
+		log({ msg: `bad command ${shown}` })
 		return
 	}
 	switch (cmd.type) {
@@ -89,7 +91,7 @@ rl.on('line', async (line) => {
 			resolveControl({ id: cmd.id, text: cmd.text, isError: cmd.isError, images: cmd.images })
 			break
 		case 'phoneResult':
-			resolvePhone({ id: cmd.id, text: cmd.text, isError: cmd.isError })
+			resolvePhone({ id: cmd.id, text: cmd.text, isError: cmd.isError, image: cmd.image })
 			break
 		case 'phoneStatus':
 			log({ msg: `phone: ${cmd.connected ? `linked, ${cmd.tools.length} tools` : 'offline'}` })
