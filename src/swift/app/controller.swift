@@ -143,6 +143,10 @@ final class Controller {
 	private var burstStartedAt = Date.distantPast
 	/// Unread items Bol already told you about (at launch): they wait for you to ask.
 	private var announced = Set<String>()
+	/// Updates said aloud here, alone or in a summary: the phone doesn't repeat them.
+	private(set) var toldAloud = Set<String>()
+	/// When you last asked something from the phone, unless you have talked to this Mac since.
+	private var lastPhoneRequestAt: Date?
 	/// The tasks a summary just told you about: "yes" reads them.
 	private var summaryIds: [String] = []
 	/// Updates you asked to hear ("what did I miss"): read aloud even in silent mode.
@@ -257,6 +261,7 @@ final class Controller {
 
 	/// ⌘J: start talking. Interrupts speech. It never sends: Enter does (see `enterPressed`).
 	func talkNow() {
+		lastPhoneRequestAt = nil
 		switch state {
 		case .listening(.dictation):
 			abortListening()  // talk to Bol instead
@@ -278,6 +283,7 @@ final class Controller {
 		if brainTask == .working {
 			brainTask = .cancelled
 			brain.interrupt()
+			remote.cancelPrompts()
 		}
 		Log.info(message: "stop: everything stopped (the inbox is untouched)")
 		hud.notice(title: "Stopped", icon: "stop.fill", hideAfter: 1.0)
@@ -415,6 +421,7 @@ final class Controller {
 	/// A request from the Android app: out of sight like a background request, and the reply goes back to the phone.
 	func sendFromRemote(text: String, files: [URL]) {
 		summaryIds = []
+		lastPhoneRequestAt = Date()
 		if brainTask != .working { isThreadShown = false }
 		lastPrompt = text.isEmpty ? "Attachment" : text
 		activity = ""
@@ -423,6 +430,30 @@ final class Controller {
 		brain.say(text: Self.message(text: text, files: files), seq: requestSeq)
 		Log.info(message: "remote: request sent to the brain")
 		onStateChange?()
+	}
+
+	/// The phone's microphone opened: whatever is being said here would end up in the request.
+	func phoneIsListening(_ isListening: Bool) {
+		if isListening {
+			if case .speaking = state {
+				Log.info(message: "remote: the phone is listening, so speech stops here")
+				stopSpeaking(as: .interrupted)
+				hud.replied(reply: lastReplyText, prompt: lastPrompt, hideAfter: 2.5)
+				goIdle(lingerSeconds: 2.5)
+			}
+			drainPausedUntil = max(drainPausedUntil, Date().addingTimeInterval(Constants.phoneListeningSeconds))
+		} else {
+			drainPausedUntil = Date().addingTimeInterval(Constants.phoneSettleSeconds)
+			scheduleDrain(after: Constants.phoneSettleSeconds)
+		}
+	}
+
+	/// You last talked from the phone, so it is the one to speak up; this Mac shows results without a word.
+	private var isPhoneInUse: Bool {
+		guard let last = lastPhoneRequestAt, Date().timeIntervalSince(last) < Constants.phoneInUseSeconds else {
+			return false
+		}
+		return remote.isPhoneLinked
 	}
 
 	func interruptFromRemote() {
@@ -1113,7 +1144,9 @@ final class Controller {
 				self?.brain.controlResult(id: id, result: result)
 			}
 		case .idle(let seq):
-			guard seq >= requestSeq, brainTask != .idle else { return }  // a newer request is still running
+			guard seq >= requestSeq else { return }  // a newer request is still running
+			remote.settle()
+			guard brainTask != .idle else { return }
 			brainTask = .idle
 			if state == .thinking { goIdle() }
 			onStateChange?()
@@ -1124,6 +1157,7 @@ final class Controller {
 			if state == .thinking { goIdle() }
 		case .restarted:
 			missionModel.markRunningFailed(reason: "Interrupted when Bol restarted")
+			remote.cancelPrompts()
 			brainTask = .idle
 			if state == .thinking { goIdle() }
 			guard !tasks.isEmpty else { return }
@@ -1422,7 +1456,7 @@ final class Controller {
 		}
 		return DrainContext(
 			voice: voice, isTyping: hud.isTakingKeys, isHeld: isQueueHeld,
-			isSilent: config.isSilentMode || !config.speaksResults,
+			isSilent: config.isSilentMode || !config.speaksResults || isPhoneInUse,
 			now: Date(), pausedUntil: drainPausedUntil, announced: announced,
 			summaryThreshold: max(2, config.resultSummaryThreshold),
 			speechWindow: TimeInterval(max(1, config.resultSpeechMinutes)) * 60, asked: asked)
@@ -1467,6 +1501,7 @@ final class Controller {
 	private func speakItem(id: String) {
 		guard let item = store.item(id: id) else { return }
 		store.update(id: id) { $0.state = .speaking }
+		toldAloud.insert(id)
 		lastSpokenItemId = id
 		Log.info(
 			message:
@@ -1484,6 +1519,7 @@ final class Controller {
 		let items = ids.compactMap { store.item(id: $0) }
 		guard !items.isEmpty else { return }
 		announced.formUnion(ids)
+		toldAloud.formUnion(ids)
 		summaryIds = ids
 		Log.info(message: "inbox: summary of \(ids.count): \(items.map(\.name).joined(separator: ", "))")
 		playEarcon(.item)

@@ -7,8 +7,11 @@ import RemoteBridge
 final class RemoteVoiceAdapter: RemoteVoice {
 	private let config: () -> Config
 	private let isFaked: Bool
+	private let onListening: (Bool) -> Void
 
-	init(config: @escaping () -> Config, isFaked: Bool = false) {
+	/// `onListening`: the phone's microphone opened (true) or closed (false).
+	init(config: @escaping () -> Config, isFaked: Bool = false, onListening: @escaping (Bool) -> Void = { _ in }) {
+		self.onListening = onListening
 		self.config = config
 		self.isFaked = isFaked
 	}
@@ -27,9 +30,12 @@ final class RemoteVoiceAdapter: RemoteVoice {
 		let config = config()
 		let provider = SpeechToTextProviders.active(config: config)
 		let session = isFaked ? FakeSpeechToText() : provider.makeSession(config: config)
+		onListening(true)
+		let onListening = onListening
 		return RemoteSpeechSession(
-			session: session, providerID: provider.id, needsClaudeToken: provider.credential == .claudeSubscription
-		) { await ClaudeAuth.accessToken(isUserAction: true) }
+			session: session, providerID: provider.id, needsClaudeToken: provider.credential == .claudeSubscription,
+			onClosed: { DispatchQueue.main.async { onListening(false) } },
+			token: { await ClaudeAuth.accessToken(isUserAction: true) })
 	}
 
 	func synthesize(text: String) -> AsyncThrowingStream<Data, Error> {
@@ -53,6 +59,7 @@ final class RemoteSpeechSession: RemoteTranscriber, @unchecked Sendable {
 
 	private let session: SpeechToTextSession
 	private let providerID: SpeechToTextProviderID
+	private let onClosed: () -> Void
 	private let lock = NSLock()
 	private var pending = Data()
 	private var isStarted = false
@@ -64,10 +71,11 @@ final class RemoteSpeechSession: RemoteTranscriber, @unchecked Sendable {
 	@MainActor
 	init(
 		session: SpeechToTextSession, providerID: SpeechToTextProviderID, needsClaudeToken: Bool,
-		token: @escaping () async -> String?
+		onClosed: @escaping () -> Void = {}, token: @escaping () async -> String?
 	) {
 		self.session = session
 		self.providerID = providerID
+		self.onClosed = onClosed
 		session.onTranscript = { [weak self] transcript in self?.received(transcript) }
 		session.onError = { [weak self] problem in self?.failed(problem) }
 		starter = Task { @MainActor [weak self] in
@@ -98,6 +106,7 @@ final class RemoteSpeechSession: RemoteTranscriber, @unchecked Sendable {
 	var latestText: String { locked { text.raw } }
 
 	func finish() async throws -> String {
+		onClosed()
 		await starter?.value
 		let isClosed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
 			DispatchQueue.main.async {
@@ -119,6 +128,7 @@ final class RemoteSpeechSession: RemoteTranscriber, @unchecked Sendable {
 	}
 
 	func cancel() {
+		onClosed()
 		locked { isCancelled = true }
 		starter?.cancel()
 		DispatchQueue.main.async { self.session.cancel() }

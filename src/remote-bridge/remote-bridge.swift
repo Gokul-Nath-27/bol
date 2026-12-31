@@ -116,6 +116,15 @@ public final class RemoteBridge {
 		return true
 	}
 
+	/// The brain is done: see `PromptTracker.settle`.
+	public func settlePrompts() {
+		for event in prompts.settle() { hub.publish(.promptResult(event)) }
+	}
+
+	public func cancelPrompts() {
+		for event in prompts.cancelAll() { hub.publish(.promptResult(event)) }
+	}
+
 	private func refresh() {
 		guard isRunning else { return }
 		var wanted = [Self.loopback]

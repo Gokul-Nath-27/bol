@@ -135,7 +135,10 @@ final class RemoteRouter {
 		}
 		let registered = prompts.register(clientId: body.clientId, text: text, isVoice: body.isVoice)
 		if registered.isNew {
-			await MainActor.run { backend.send(text: text, files: files) }
+			await MainActor.run {
+				backend.send(text: text, files: files)
+				prompts.markSent(id: registered.prompt.id)
+			}
 		}
 		return .response(.json(PromptAcceptedDTO(promptId: registered.prompt.id), status: 202))
 	}
