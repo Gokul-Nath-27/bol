@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Security
 import Testing
 
@@ -61,6 +62,7 @@ struct Harness {
 	) async throws -> (Int, Data) {
 		var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1\(path)")!)
 		request.httpMethod = method
+		request.timeoutInterval = 10
 		request.httpBody = body
 		request.setValue("Bearer \(token ?? self.token)", forHTTPHeaderField: "Authorization")
 		if token == "" { request.setValue(nil, forHTTPHeaderField: "Authorization") }
@@ -81,7 +83,7 @@ struct Harness {
 }
 
 @MainActor
-@Suite(.serialized) struct ServerTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct ServerTests {
 	@Test func healthNeedsNoTokenAndNothingElseDoesNot() async throws {
 		let h = Harness()
 		defer { h.bridge.stop() }
@@ -161,8 +163,12 @@ struct Harness {
 	@Test func anOversizeUploadIsRefused() async throws {
 		let h = Harness()
 		defer { h.bridge.stop() }
-		let big = Data(count: RemoteAPI.maxUploadBytes + 1)
-		#expect(try await h.request("POST", "/attachments", body: big).0 == 413)
+		_ = try await h.request("GET", "/health", token: "")
+		// Headers only: the server answers from Content-Length, and URLSession can stall when it does so mid-upload.
+		let head =
+			"POST /v1/attachments HTTP/1.1\r\nAuthorization: Bearer \(h.token)\r\n"
+			+ "Content-Length: \(RemoteAPI.maxUploadBytes + 1)\r\n\r\n"
+		#expect(try await rawReply(port: h.port, sending: head).hasPrefix("HTTP/1.1 413 "))
 	}
 
 	@Test func taskAndInboxRoutesCallTheBackend() async throws {
@@ -225,6 +231,22 @@ struct Harness {
 			if names.count == 2 { break }
 		}
 		#expect(names == ["task", "inbox"])
+	}
+}
+
+private func rawReply(port: UInt16, sending text: String) async throws -> String {
+	let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+	defer { connection.cancel() }
+	connection.start(queue: .global())
+	connection.send(content: Data(text.utf8), completion: .contentProcessed { _ in })
+	return try await withCheckedThrowingContinuation { done in
+		connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, error in
+			if let data {
+				done.resume(returning: String(decoding: data, as: UTF8.self))
+			} else {
+				done.resume(throwing: error ?? .posix(.ECONNRESET))
+			}
+		}
 	}
 }
 

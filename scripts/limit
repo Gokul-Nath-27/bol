@@ -1,0 +1,21 @@
+#!/usr/bin/perl
+# limit <seconds> <what> <command...>: runs it, and stops it and everything it started when the time is up.
+use strict;
+my ($seconds, $what, @command) = @ARGV;
+my $child = fork // die "fork: $!";
+if (!$child) { exec @command or exit 127 }
+
+sub family {
+	my %children;
+	push @{ $children{$_->[1]} }, $_->[0] for map { [split] } `ps -axo pid=,ppid=`;
+	my @all = ($child);
+	for (my $i = 0; $i < @all; $i++) { push @all, @{ $children{$all[$i]} // [] } }
+	return @all;
+}
+sub stop { my @all = family(); kill 'TERM', @all; sleep 1; kill 'KILL', @all }
+
+$SIG{ALRM} = sub { print STDERR "✘ Timed out after ${seconds}s: $what\n"; stop(); exit 124 };
+$SIG{INT} = $SIG{TERM} = sub { stop(); exit 130 };
+alarm $seconds;
+waitpid $child, 0;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);

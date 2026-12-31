@@ -233,7 +233,9 @@ struct PhoneRig {
 		let token = rig.connect()
 		rig.broker.hello(try RemoteJSON.decoder.decode(PhoneHelloDTO.self, from: Data(json.utf8)))
 		let linked = rig.broker.status()
-		#expect(linked.appVersion == "0.8" && linked.issues == [PhoneIssueDTO(area: "screen", title: "Screen", reason: "Kept off.")])
+		#expect(
+			linked.appVersion == "0.8"
+				&& linked.issues == [PhoneIssueDTO(area: "screen", title: "Screen", reason: "Kept off.")])
 		#expect(linked.lastSeenMs == clock.now)
 		rig.hub.unsubscribe(token)
 		let left = clock.now
@@ -264,7 +266,7 @@ struct PhoneRig {
 }
 
 @MainActor
-@Suite(.serialized) struct PhoneRouteTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PhoneRouteTests {
 	@Test func phoneRoutesNeedTheToken() async throws {
 		let h = Harness()
 		defer { h.bridge.stop() }
