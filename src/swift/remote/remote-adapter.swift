@@ -15,7 +15,8 @@ final class RemoteAdapter: RemoteBackend {
 			log: { Log.info(message: $0) }),
 		uploadsDirectory: Constants.bolDirectory.appendingPathComponent("remote-uploads"),
 		voice: RemoteVoiceAdapter(
-			config: { [unowned controller] in controller.config }, isFaked: Controller.isSpeechFaked),
+			config: { [unowned controller] in controller.config }, isFaked: Controller.isSpeechFaked,
+			onListening: { [unowned controller] in controller.phoneIsListening($0) }),
 		log: { Log.info(message: $0) })
 
 	nonisolated init(controller: Controller) { self.controller = controller }
@@ -99,6 +100,19 @@ final class RemoteAdapter: RemoteBackend {
 		}
 	}
 
+	nonisolated func settle() {
+		MainActor.assumeIsolated { if isActive { bridge.settlePrompts() } }
+	}
+
+	nonisolated func cancelPrompts() {
+		MainActor.assumeIsolated { if isActive { bridge.cancelPrompts() } }
+	}
+
+	/// The phone is there to answer for this Mac.
+	nonisolated var isPhoneLinked: Bool {
+		MainActor.assumeIsolated { isActive && bridge.phone.status().isConnected }
+	}
+
 	private func handle(event: BrainBridge.Event) {
 		switch event {
 		case .phone(let id, let tool, let v, let args):
@@ -171,7 +185,11 @@ final class RemoteAdapter: RemoteBackend {
 
 	func inbox(unreadOnly: Bool) -> [InboxItemDTO] {
 		let items = unreadOnly ? controller.store.unread : controller.store.items.filter { $0.state != .superseded }
-		return items.sorted { $0.createdAt > $1.createdAt }.prefix(100).map(Self.dto(item:))
+		return items.sorted { $0.createdAt > $1.createdAt }.prefix(100).map {
+			var dto = Self.dto(item: $0)
+			dto.isTold = controller.toldAloud.contains($0.id)
+			return dto
+		}
 	}
 
 	func dismiss(inboxId: String) -> Bool {

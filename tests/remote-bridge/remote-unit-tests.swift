@@ -276,6 +276,21 @@ import Testing
 		#expect(!tracker.hasPending)
 	}
 
+	@Test func promptsAnsweredTogetherDontTakeTheNextReply() {
+		let tracker = PromptTracker()
+		let a = tracker.register(clientId: "a", text: "one", isVoice: true).prompt
+		let b = tracker.register(clientId: "b", text: "and two", isVoice: true).prompt
+		tracker.markSent(id: a.id)
+		tracker.markSent(id: b.id)
+		#expect(tracker.result(text: "both", isError: false, delegated: false)?.promptId == a.id)
+		let c = tracker.register(clientId: "c", text: "three", isVoice: true).prompt
+		#expect(tracker.settle().map(\.promptId) == [b.id])
+		#expect(tracker.prompt(id: b.id)?.status == .done)
+		#expect(tracker.prompt(id: b.id)?.reply == "")
+		#expect(tracker.settle().isEmpty)
+		#expect(tracker.result(text: "third", isError: false, delegated: false)?.promptId == c.id)
+	}
+
 	@Test func keepsAtMostTheLimit() {
 		let tracker = PromptTracker()
 		var first: String?

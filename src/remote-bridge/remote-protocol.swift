@@ -111,9 +111,12 @@ public struct InboxItemDTO: Codable, Equatable {
 	public var isError: Bool
 	public var state: String
 	public var createdAt: Int64
+	/// This Mac has said it aloud, by itself or in a summary, so the phone needn't.
+	public var isTold: Bool?
 
 	public init(
-		id: String, taskId: String?, name: String, text: String, isError: Bool, state: String, createdAt: Int64
+		id: String, taskId: String?, name: String, text: String, isError: Bool, state: String, createdAt: Int64,
+		isTold: Bool? = nil
 	) {
 		self.id = id
 		self.taskId = taskId
@@ -122,6 +125,7 @@ public struct InboxItemDTO: Codable, Equatable {
 		self.isError = isError
 		self.state = state
 		self.createdAt = createdAt
+		self.isTold = isTold
 	}
 }
 

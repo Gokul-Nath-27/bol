@@ -8,6 +8,7 @@ public final class PromptTracker {
 	private var order: [String] = []
 	private var byClient: [String: String] = [:]
 	private var pending: [String] = []
+	private var sent: Set<String> = []
 
 	public init() {}
 
@@ -30,6 +31,29 @@ public final class PromptTracker {
 		lock.lock()
 		defer { lock.unlock() }
 		return prompts[id]
+	}
+
+	/// The brain has this one: from now on it can be settled.
+	public func markSent(id: String) {
+		lock.lock()
+		defer { lock.unlock() }
+		sent.insert(id)
+	}
+
+	/// The brain has nothing left to do, so requests still waiting were answered together with the one before them.
+	/// Without this they would take the replies to whatever is asked next.
+	public func settle() -> [PromptResultDTO] {
+		lock.lock()
+		defer { lock.unlock() }
+		let settled = pending.filter { sent.contains($0) }
+		pending.removeAll { sent.contains($0) }
+		sent = []
+		return settled.map { id in
+			prompts[id]?.status = .done
+			prompts[id]?.reply = ""
+			prompts[id]?.activity = nil
+			return PromptResultDTO(promptId: id, text: "", isError: false, delegated: false)
+		}
 	}
 
 	public var hasPending: Bool {
@@ -60,6 +84,7 @@ public final class PromptTracker {
 		defer { lock.unlock() }
 		guard let id = pending.first else { return nil }
 		pending.removeFirst()
+		sent.remove(id)
 		prompts[id]?.status = isError ? .failed : .done
 		prompts[id]?.reply = text
 		prompts[id]?.isError = isError
@@ -74,6 +99,7 @@ public final class PromptTracker {
 		defer { lock.unlock() }
 		let cancelled = pending
 		pending = []
+		sent = []
 		return cancelled.map { id in
 			prompts[id]?.status = .cancelled
 			prompts[id]?.activity = nil

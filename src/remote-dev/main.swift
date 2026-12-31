@@ -25,6 +25,7 @@ final class FakeBackend: RemoteBackend {
 	}
 
 	func send(text: String, files: [URL]) {
+		print("prompt: \(text)")
 		let names = files.map(\.lastPathComponent).joined(separator: ", ")
 		Task { @MainActor in
 			bridge?.publishActivity(label: "Thinking")
@@ -52,10 +53,54 @@ final class FakeBackend: RemoteBackend {
 	}
 	func message(taskId: String, text: String) -> Bool { running.contains { $0.id == taskId } }
 	func inbox(unreadOnly: Bool) -> [InboxItemDTO] { items }
+	func finish(task name: String) {
+		let item = InboxItemDTO(
+			id: "i-\(name)", taskId: "t2", name: name, text: "\(name) is finished. It took a while.", isError: false,
+			state: "unread", createdAt: RemoteClock.nowMs())
+		items.append(item)
+		bridge?.publishInbox(item)
+	}
 	func dismiss(inboxId: String) -> Bool {
+		print("inbox: \(inboxId) read")
 		let had = items.contains { $0.id == inboxId }
 		items.removeAll { $0.id == inboxId }
 		return had
+	}
+}
+
+/// Hears the same question every time, and answers with a hum.
+@MainActor
+final class FakeVoice: RemoteVoice {
+	final class Transcriber: RemoteTranscriber {
+		let latestText = "what is two plus two"
+		func append(pcm: Data) {}
+		func finish() async throws -> String {
+			try? await Task.sleep(nanoseconds: 400_000_000)
+			print("voice: heard")
+			return latestText
+		}
+		func cancel() { print("voice: cancelled") }
+	}
+
+	func info() -> VoiceInfoDTO {
+		VoiceInfoDTO(
+			speechToText: VoiceInputInfoDTO(provider: "dev", isStreaming: true),
+			textToSpeech: VoiceOutputInfoDTO(provider: "dev", voice: "hum"), endOfSpeechSeconds: 1.4)
+	}
+
+	func startTranscription() throws -> RemoteTranscriber {
+		print("voice: listening")
+		return Transcriber()
+	}
+
+	func synthesize(text: String) -> AsyncThrowingStream<Data, Error> {
+		print("voice: says \(text)")
+		let rate = RemoteVoiceAPI.outputSampleRate
+		let samples = (0..<rate * 2).map { Int16(2000 * sin(Double($0) * 2 * .pi * 220 / Double(rate))) }
+		return AsyncThrowingStream { stream in
+			stream.yield(samples.withUnsafeBufferPointer { Data(buffer: $0) })
+			stream.finish()
+		}
 	}
 }
 
@@ -73,11 +118,12 @@ MainActor.assumeIsolated {
 	let bridge = RemoteBridge(
 		backend: backend, vault: vault,
 		uploadsDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("bol-remote-dev-uploads"),
-		log: { print($0) })
+		voice: FakeVoice(), log: { print($0) })
 	backend.bridge = bridge
 	bridge.start(port: port)
 	print("bol-remote-dev on port \(port)")
 	Task { print("pairing: \((try? await bridge.pairingURI(name: "dev").get()) ?? "-")") }
+	print("inbox: type `finish <task name>` to have a task end")
 	print("phone: type `<tool> <json args>`, e.g. phone_open_app {\"name\":\"YouTube\"}")
 	bridge.phone.onChange = { print("phone: \($0.isConnected ? "linked, \($0.tools.map(\.name))" : "offline")") }
 	let phone = bridge.phone
@@ -85,6 +131,10 @@ MainActor.assumeIsolated {
 		while let line = readLine() {
 			let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
 			guard let tool = parts.first else { continue }
+			if tool == "finish", parts.count > 1 {
+				Task { @MainActor in backend.finish(task: parts[1]) }
+				continue
+			}
 			let args = parts.count > 1 ? (try? JSONDecoder().decode(JSONValue.self, from: Data(parts[1].utf8))) : nil
 			Task {
 				let outcome = await phone.run(tool: tool, version: 1, args: args ?? .object([:]))

@@ -106,6 +106,12 @@ enum Constants {
 	static let interItemPauseSeconds = 0.7
 	/// Pause after Stop, so "Stopped" is seen before the queue goes on.
 	static let stopPauseSeconds = 1.2
+	/// Nothing is read aloud here while the phone's microphone is open; this long at most, if it never says it closed.
+	static let phoneListeningSeconds = 95.0
+	/// After that, time for the request to arrive before the queue goes on.
+	static let phoneSettleSeconds = 2.0
+	/// How long after a request from the phone it stays the one that speaks up.
+	static let phoneInUseSeconds: TimeInterval = 30 * 60
 
 	// MARK: Brain
 
