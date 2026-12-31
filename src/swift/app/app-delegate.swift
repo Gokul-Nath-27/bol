@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		model.dictations = controller.dictations
 		model.remote = RemoteControl(
 			status: { controller.remote.bridge.status() },
-			phone: { controller.remote.bridge.phone.status() },
+			phone: { controller.remote.phoneStatus() },
 			pairingURI: { await controller.remote.bridge.pairingURI(name: controller.remote.deviceName) },
 			regenerateToken: { await controller.remote.bridge.regenerateToken() })
 		model.onChange = { [weak self, weak controller] config in
@@ -108,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		applyShortcuts(config: config)
 
 		controller.onStateChange = { [weak self] in self?.controllerChanged() }
+		controller.remote.onPhoneChange = { [weak self] in self?.controllerChanged() }
 		controller.inboxModel.onShowList = { [weak threads] in MainActor.assumeIsolated { threads?.show(updates: true) }
 		}
 		controller.onOpenTask = { [weak threads] taskId in
@@ -251,11 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	func applicationWillTerminate(_ notification: Notification) {
 		session?.controller.recordStoppedTasks(because: "Bol quit")
+		_ = session?.controller.remote.phoneStatus()
 		session?.controller.brain.stop()
 	}
 
 	private func controllerChanged() {
 		guard let session else { return }
+		session.icon.setPhone(
+			PhoneSign(
+				status: session.controller.remote.phoneStatus(), isRemoteOn: session.controller.config.isRemoteEnabled))
 		session.icon.update(state: session.controller.state)
 		session.icon.setBadge(
 			count: session.controller.pendingCount, attention: session.controller.missionModel.attentionCount,
@@ -413,6 +418,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		header.view = host
 		menu.addItem(header)
 		menu.addItem(.separator())
+		if let phone = phoneMenuItem(session: session) {
+			menu.addItem(phone)
+			menu.addItem(.separator())
+		}
 
 		// Primary action adapts to the state
 		let (primaryTitle, primarySymbol): (String, String)
@@ -549,6 +558,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		menu.addItem(item(title: "Quit Bol", action: #selector(quit), key: "q", symbol: "power"))
 	}
 
+	private func phoneMenuItem(session: Session) -> NSMenuItem? {
+		let remote = session.controller.remote
+		let status = remote.phoneStatus()
+		guard let sign = PhoneSign(status: status, isRemoteOn: session.settings.model.config.isRemoteEnabled) else {
+			return nil
+		}
+		let summary = PhoneSummary(status: status, hasTailscale: remote.hasTailscale)
+		let line = PhoneMenuLine(summary: summary, battery: status.battery)
+		let entry = item(
+			title: line.title, action: #selector(openRemote), symbol: sign == .connected ? "iphone" : "iphone.slash")
+		if #available(macOS 14.4, *) {
+			entry.subtitle = line.detail
+		} else if let detail = line.detail {
+			entry.title += " · " + detail
+		}
+		entry.toolTip = line.help
+		return entry
+	}
+
 	private func truncated(text: String, limit: Int = 46) -> String {
 		let line = text.replacingOccurrences(of: "\n", with: " ")
 		return line.count > limit ? String(line.prefix(limit)) + "…" : line
@@ -602,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}
 
 	@objc private func openSettings() { session?.settings.show() }
+	@objc private func openRemote() { session?.settings.show(pane: .remote) }
 	@objc private func manageAccounts() { session?.settings.show(pane: .accounts) }
 
 	/// Quick switch: Smart, or pin one account (Manual). Only with two or more accounts.

@@ -20,11 +20,31 @@ final class RemoteAdapter: RemoteBackend {
 
 	nonisolated init(controller: Controller) { self.controller = controller }
 
+	/// Something the menu bar shows about the phone changed.
+	var onPhoneChange: (() -> Void)?
+
+	/// The phone as the app shows it. When it was last seen survives a restart of Bol, which also tells whether
+	/// a phone was ever paired.
+	nonisolated func phoneStatus() -> PhoneStatus {
+		var status = MainActor.assumeIsolated { bridge.phone.status() }
+		if status.lastSeenMs == nil {
+			status.lastSeenMs = UserDefaults.standard.object(forKey: Self.lastSeenKey) as? Int64
+		} else {
+			UserDefaults.standard.set(status.lastSeenMs, forKey: Self.lastSeenKey)
+		}
+		return status
+	}
+
+	nonisolated var hasTailscale: Bool { MainActor.assumeIsolated { bridge.status().hasTailscale } }
+
+	private nonisolated static let lastSeenKey = "phoneLastSeenMs"
+
 	private func wirePhone() {
 		bridge.phone.onChange = { [weak self] status in
 			DispatchQueue.main.async {
 				Log.info(message: "phone: \(status.isConnected ? "linked, \(status.tools.count) tools" : "offline")")
 				self?.controller.brain.phoneStatus(status)
+				self?.onPhoneChange?()
 			}
 		}
 	}
@@ -58,6 +78,7 @@ final class RemoteAdapter: RemoteBackend {
 				isActive = false
 				bridge.stop()
 			}
+			onPhoneChange?()
 		}
 	}
 

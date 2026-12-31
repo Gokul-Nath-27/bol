@@ -237,6 +237,7 @@ struct PhoneRig {
 			linked.appVersion == "0.8"
 				&& linked.issues == [PhoneIssueDTO(area: "screen", title: "Screen", reason: "Kept off.")])
 		#expect(linked.lastSeenMs == clock.now)
+		#expect(linked.battery == PhoneStatus.Battery(percent: 81, atMs: clock.now))
 		rig.hub.unsubscribe(token)
 		let left = clock.now
 		clock.now += 60_000

@@ -9,6 +9,18 @@ public struct PhoneStatus: Equatable, Sendable {
 	/// Kept while the phone is away.
 	public var appVersion: String?
 	public var issues: [PhoneIssueDTO] = []
+	public var battery: Battery?
+
+	/// As the phone last mentioned it; it is never asked just for this.
+	public struct Battery: Equatable, Sendable {
+		public var percent: Int
+		public var atMs: Int64
+
+		public init(percent: Int, atMs: Int64) {
+			self.percent = percent
+			self.atMs = atMs
+		}
+	}
 
 	public static let offline = PhoneStatus(isConnected: false, tools: [], isLocked: false, hasOverlay: false)
 }
@@ -45,6 +57,7 @@ public final class PhoneBroker {
 
 	private struct Device {
 		var hello: PhoneHelloDTO
+		var helloAt: Int64
 		var isStreaming: Bool
 		var droppedAt: Int64?
 	}
@@ -98,7 +111,8 @@ public final class PhoneBroker {
 	func hello(_ hello: PhoneHelloDTO) {
 		lock.lock()
 		let isStreaming = hub.hasStream(device: hello.deviceId)
-		device = Device(hello: hello, isStreaming: isStreaming, droppedAt: isStreaming ? nil : clock())
+		device = Device(
+			hello: hello, helloAt: clock(), isStreaming: isStreaming, droppedAt: isStreaming ? nil : clock())
 		lastSeenMs = clock()
 		let undelivered = isStreaming ? pending.values.filter { !$0.isDelivered } : []
 		lock.unlock()
@@ -238,6 +252,7 @@ public final class PhoneBroker {
 		let status = currentStatus()
 		var comparable = status
 		comparable.lastSeenMs = lastReported.lastSeenMs
+		comparable.battery = lastReported.battery
 		let isChanged = comparable != lastReported
 		if isChanged { lastReported = status }
 		let notify = onChange
@@ -259,7 +274,8 @@ public final class PhoneBroker {
 		return PhoneStatus(
 			isConnected: true, tools: device.hello.tools, isLocked: device.hello.locked,
 			hasOverlay: device.hello.overlay, lastSeenMs: clock(), appVersion: device.hello.appVersion,
-			issues: device.hello.issues ?? [])
+			issues: device.hello.issues ?? [],
+			battery: device.hello.battery.map { PhoneStatus.Battery(percent: $0, atMs: device.helloAt) })
 	}
 
 	private func after(ms: Int64, _ work: @escaping () -> Void) {

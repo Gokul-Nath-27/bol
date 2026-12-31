@@ -39,7 +39,36 @@ enum SettingsPreview {
 			try? rep.representation(using: .png, properties: [:])?.write(
 				to: URL(fileURLWithPath: directory).appendingPathComponent("\(pane.rawValue).png"))
 		}
+		renderMenuBarIcons(to: directory)
 		renderWindow(to: directory)
+	}
+
+	/// Bol's menu bar icon without a phone, connected and not connected, on a light and a dark bar.
+	private static func renderMenuBarIcons(to directory: String) {
+		let signs: [PhoneSign?] = [nil, .connected, .away]
+		let scale: CGFloat = 8
+		for (name, appearance, bar) in [
+			("light", NSAppearance.Name.aqua, NSColor(white: 0.93, alpha: 1)),
+			("dark", .darkAqua, NSColor(white: 0.12, alpha: 1)),
+		] {
+			let sheet = NSImage(size: NSSize(width: 130 * scale, height: 24 * scale), flipped: false) { rect in
+				bar.setFill()
+				rect.fill()
+				for (index, sign) in signs.enumerated() {
+					let icon = BarsIcon.image(heights: BarsIcon.idle, phone: sign)
+					icon.draw(
+						in: NSRect(
+							x: (6 + CGFloat(index) * 42) * scale, y: 4 * scale, width: icon.size.width * scale,
+							height: icon.size.height * scale))
+				}
+				return true
+			}
+			NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+				guard let data = sheet.tiffRepresentation, let rep = NSBitmapImageRep(data: data) else { return }
+				try? rep.representation(using: .png, properties: [:])?.write(
+					to: URL(fileURLWithPath: directory).appendingPathComponent("menu-bar-\(name).png"))
+			}
+		}
 	}
 
 	/// A linked phone that has paused screen control.
