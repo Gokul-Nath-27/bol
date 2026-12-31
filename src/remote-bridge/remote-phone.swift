@@ -13,11 +13,17 @@ public struct PhoneStatus: Equatable, Sendable {
 public struct PhoneOutcome: Equatable, Sendable {
 	public var text: String
 	public var isError: Bool
+	/// A base64 JPEG of the phone's screen, passed on in memory only.
+	public var image: String?
 
-	public init(text: String, isError: Bool) {
+	public init(text: String, isError: Bool, image: String? = nil) {
 		self.text = text
 		self.isError = isError
+		self.image = image
 	}
+
+	/// For the log: never what a tool read, since that can be messages, contacts or the screen.
+	public var logLine: String { isError ? "failed: \(text.prefix(200))" : "done" }
 }
 
 public struct PhoneTiming {
@@ -266,11 +272,16 @@ public final class PhoneBroker {
 		switch result.state {
 		case .done:
 			var text = "Done on the phone."
+			var screen: String?
+			var image: String?
 			if case .object(var fields)? = result.result {
 				if let message = fields.removeValue(forKey: "message")?.string { text = message }
+				screen = fields.removeValue(forKey: "screen")?.string
+				image = fields.removeValue(forKey: "screenshot")?.string
 				if !fields.isEmpty { text += " " + JSONValue.object(fields).compactText }
 			}
-			return PhoneOutcome(text: text, isError: false)
+			if let screen { text += "\n" + screen }
+			return PhoneOutcome(text: text, isError: false, image: image)
 		case .denied:
 			return PhoneOutcome(text: "Not allowed on the phone: \(result.error ?? "denied").", isError: true)
 		default:

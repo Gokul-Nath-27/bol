@@ -221,7 +221,7 @@ final class BrainBridge {
 		send(command: .controlResult(id: id, text: result.text, isError: result.isError, images: result.imagePaths))
 	}
 	func phoneResult(id: String, outcome: PhoneOutcome) {
-		send(command: .phoneResult(id: id, text: outcome.text, isError: outcome.isError))
+		send(command: .phoneResult(id: id, text: outcome.text, isError: outcome.isError, image: outcome.image))
 	}
 	func phoneStatus(_ status: PhoneStatus) { send(command: .phoneStatus(status)) }
 	func interrupt() { send(command: .interrupt) }
@@ -241,7 +241,7 @@ final class BrainBridge {
 		case reset
 		case continueSession(sessionId: String)
 		case controlResult(id: String, text: String, isError: Bool, images: [String])
-		case phoneResult(id: String, text: String, isError: Bool)
+		case phoneResult(id: String, text: String, isError: Bool, image: String?)
 		case phoneStatus(PhoneStatus)
 		case mcpStatus
 		case models
@@ -250,7 +250,8 @@ final class BrainBridge {
 		case accounts
 
 		private enum Key: String, CodingKey {
-			case type, text, job, seq, id, isError, images, sessionId, name, model, settings, connected, tools, locked
+			case type, text, job, seq, id, isError, images, image, sessionId, name, model, settings, connected, tools,
+				locked
 		}
 
 		func encode(to encoder: Encoder) throws {
@@ -298,8 +299,9 @@ final class BrainBridge {
 				try container.encode(text, forKey: .text)
 				try container.encode(isError, forKey: .isError)
 				try container.encode(images, forKey: .images)
-			case .phoneResult(let id, let text, let isError):
+			case .phoneResult(let id, let text, let isError, let image):
 				try container.encode("phoneResult", forKey: .type)
+				try container.encodeIfPresent(image, forKey: .image)
 				try container.encode(id, forKey: .id)
 				try container.encode(text, forKey: .text)
 				try container.encode(isError, forKey: .isError)

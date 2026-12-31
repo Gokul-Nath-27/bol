@@ -41,8 +41,7 @@ final class RemoteAdapter: RemoteBackend {
 		let broker = bridge.phone
 		Task {
 			let outcome = await broker.run(tool: tool, version: v, args: args)
-			Log.info(
-				message: "phone: \(id) \(tool) \(outcome.isError ? "failed" : "done"): \(outcome.text.prefix(200))")
+			Log.info(message: "phone: \(id) \(tool) \(outcome.logLine)")
 			await MainActor.run { self.controller.brain.phoneResult(id: id, outcome: outcome) }
 		}
 	}
