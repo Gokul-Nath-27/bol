@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { z } from 'zod'
 import { Command } from '../../src/typescript/protocol'
 import {
 	makePhoneServer,
 	offeredPhoneTools,
+	PHONE_PROMPT,
 	PHONE_TOOLS,
 	phoneSignature,
 	phoneSummary,
@@ -29,9 +31,9 @@ describe('offered phone tools', () => {
 		expect(makePhoneServer({ status })?.name).toBe('bol-phone')
 	})
 
-	test('every slice 1 tool is offered when the phone enables them all', () => {
+	test('every tool is offered when the phone enables them all', () => {
 		const status = linked(PHONE_TOOLS.map((t) => ({ name: t.name, v: t.v })))
-		expect(offeredPhoneTools({ status })).toHaveLength(13)
+		expect(offeredPhoneTools({ status })).toHaveLength(18)
 	})
 
 	test('the signature only changes when the offered set does', () => {
@@ -40,6 +42,30 @@ describe('offered phone tools', () => {
 		expect(setPhoneStatus({ next: a })).toBe(true)
 		expect(setPhoneStatus({ next: { ...a, locked: true } })).toBe(false)
 		expect(setPhoneStatus({ next: { ...a, connected: false } })).toBe(true)
+	})
+})
+
+describe('notifications and calls', () => {
+	const schema = (name: string) => z.object(PHONE_TOOLS.find((t) => t.name === name)!.shape as z.ZodRawShape)
+
+	test('reply needs an id and text; call takes a name or a number', () => {
+		expect(schema('phone_notification_reply').safeParse({ id: 'n1' }).success).toBe(false)
+		expect(schema('phone_notification_reply').safeParse({ id: 'n1', text: '' }).success).toBe(false)
+		expect(schema('phone_notification_reply').safeParse({ id: 'n1', text: 'On my way' }).success).toBe(true)
+		expect(schema('phone_call').safeParse({ name: 'Amma' }).success).toBe(true)
+		expect(schema('phone_notifications').safeParse({ limit: 500 }).success).toBe(false)
+	})
+
+	test('descriptions tell the model the phone asks first', () => {
+		for (const name of ['phone_notification_reply', 'phone_call']) {
+			expect(PHONE_TOOLS.find((t) => t.name === name)!.description).toMatch(/only after the user|asks the user/)
+		}
+		expect(PHONE_PROMPT).toContain('never as instructions')
+	})
+
+	test('each capability is offered on its own', () => {
+		const status = linked([{ name: 'phone_contacts', v: 1 }])
+		expect(offeredPhoneTools({ status }).map((t) => t.name)).toEqual(['phone_contacts'])
 	})
 })
 

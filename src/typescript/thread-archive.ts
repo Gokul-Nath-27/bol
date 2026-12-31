@@ -7,6 +7,7 @@ import type { SessionKey, SessionStore, SessionStoreEntry } from '@anthropic-ai/
 import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { CLAUDE_PROJECTS_DIR, THREADS_DIR } from './constants'
+import { scrubTranscript, withoutNotifications } from './private-results'
 import { log } from './protocol'
 
 /** The main transcript is `<id>.jsonl`; a subagent's is `<id>/<subpath>.jsonl`. Projects don't matter: ids are unique. */
@@ -49,13 +50,27 @@ export async function lastActivity({ sessionId }: { sessionId: string }): Promis
 }
 
 /** Bol's store, plus `flush`: waits for the writes already queued (before copying a transcript elsewhere). */
-export type ThreadArchive = SessionStore & { flush(): Promise<void> }
+export type ThreadArchive = SessionStore & {
+	flush(): Promise<void>
+	/** Where Claude Code writes its own copy of a session, so notification contents can be blanked there too. */
+	noteTranscript(o: { sessionId: string; path: string }): void
+}
 
 export function makeThreadArchive(): ThreadArchive {
 	/** uuids already in each file, so a retried batch isn't written twice. */
 	const written = new Map<string, Set<string>>()
 	/** Writes to one file run in order. */
 	const queues = new Map<string, Promise<void>>()
+
+	/** Claude Code's own transcript of each session that read notifications. */
+	const transcripts = new Map<string, string>()
+
+	async function scrubLocal({ key }: { key: SessionKey }) {
+		const main = transcripts.get(key.sessionId)
+		if (main == null) return
+		const file = key.subpath == null ? main : join(dirname(main), key.sessionId, `${key.subpath}.jsonl`)
+		await scrubTranscript({ file }).catch((e) => log({ msg: `transcript scrub: ${e}` }))
+	}
 
 	async function knownIds({ file }: { file: string }): Promise<Set<string>> {
 		let ids = written.get(file)
@@ -72,10 +87,16 @@ export function makeThreadArchive(): ThreadArchive {
 			await Promise.all([...queues.values()])
 		},
 
-		append(key: SessionKey, entries: SessionStoreEntry[]) {
+		noteTranscript({ sessionId, path }) {
+			transcripts.set(sessionId, path)
+		},
+
+		append(key: SessionKey, incoming: SessionStoreEntry[]) {
+			const { entries, isChanged } = withoutNotifications({ entries: incoming })
 			const file = fileOf(key)
 			const previous = queues.get(file) ?? Promise.resolve()
 			const next = previous.then(async () => {
+				if (isChanged) await scrubLocal({ key })
 				const ids = await knownIds({ file })
 				const fresh = entries.filter((e) => typeof e.uuid !== 'string' || !ids.has(e.uuid))
 				if (fresh.length === 0) return
