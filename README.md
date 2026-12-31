@@ -61,8 +61,14 @@ macOS 13+, Apple silicon or Intel. The app checks this fork's feed (`https://bol
 
 ```sh
 ./build.sh --install --run   # build, copy to /Applications, launch
-./test.sh                    # type check, formatting, TypeScript and Swift tests
+./test.sh                    # while coding: type check, formatting, TypeScript and Swift tests (about 10 s)
+./test.sh --full             # before a release or reinstall: the same, plus the signed app in build/ (about 40 s)
 ```
+
+Way of working: run `./test.sh` after each change. Do the app build and the reinstall once per batch of changes. Always
+run `./test.sh --full` for anything touching calls, messages, pairing, permissions or safety rules. Every step has a time
+limit (`scripts/limit`) and says what it was waiting for. An optimised app build takes about 25 s after any Swift change:
+that's the compiler's whole-module optimiser, which the shipped app needs.
 
 Needs Bun and the Swift command-line tools. For permissions that survive rebuilds, create a code-signing
 certificate named "Bol Local Signing" in Keychain Access (or set `BOL_LOCAL_IDENTITY`).

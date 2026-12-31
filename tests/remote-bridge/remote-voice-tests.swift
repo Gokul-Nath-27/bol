@@ -62,7 +62,7 @@ final class FakeVoice: RemoteVoice {
 }
 
 @MainActor
-@Suite(.serialized) struct VoiceRouteTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct VoiceRouteTests {
 	@Test func voiceNeedsTheTokenAndDescribesTheMacVoice() async throws {
 		let h = Harness(voice: FakeVoice())
 		defer { h.bridge.stop() }
@@ -165,7 +165,7 @@ private final class MetricsRecorder: NSObject, URLSessionTaskDelegate, @unchecke
 }
 
 @MainActor
-@Suite(.serialized) struct KeepAliveTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct KeepAliveTests {
 	@Test func oneConnectionServesSeveralRequests() async throws {
 		let h = Harness(voice: FakeVoice())
 		defer { h.bridge.stop() }
